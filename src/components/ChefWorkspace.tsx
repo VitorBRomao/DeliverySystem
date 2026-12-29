@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, ArrowUpRight, Bike, Download, ExternalLink,
-  FileText, Printer, Store, UserRound, Wallet,
+  ArrowLeft, ArrowUpRight, Bike, Download, ExternalLink,
+  FileText, LogOut, Printer, Store, UserRound, Wallet,
 } from "lucide-react";
+import { AuthGate } from "./AuthGate";
 import { PaymentNoteForm } from "./PaymentNoteForm";
+import { RichText } from "./RichText";
 import {
   formatMoney, ledgerEffectCents, payableBalanceCents,
 } from "../lib/domain";
 import type { DeliveryRow, DriverProfile, LedgerEntry, LedgerType, PaymentStatus } from "../lib/domain";
-import { publicReceiptUrl, requirePublicSupabase } from "../lib/supabase";
+import { publicReceiptUrl, requireSupabase } from "../lib/supabase";
 import { reversePaymentEntry } from "../lib/ledger";
 
 type ChefTab = "overview" | "payment";
@@ -37,6 +39,74 @@ function csvCell(value: string | number) {
 }
 
 export function ChefWorkspace({ onHome }: { onHome: () => void }) {
+  const [chefProfile, setChefProfile] = useState<DriverProfile | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  const [initialError, setInitialError] = useState("");
+  const db = requireSupabase();
+
+  useEffect(() => {
+    let active = true;
+    async function hydrate() {
+      try {
+        const { data, error } = await db.auth.getSession();
+        if (error) throw new Error(error.message);
+        if (!data.session?.user) return;
+        const { data: row, error: profileError } = await db
+          .from("chef_profiles")
+          .select("id, display_name, created_at")
+          .eq("id", data.session.user.id)
+          .maybeSingle();
+        if (profileError) throw new Error(`Não foi possível carregar o perfil da gestão: ${profileError.message}`);
+        if (!row) {
+          if (active) setChefProfile(null);
+          return;
+        }
+        if (active) setChefProfile(row as DriverProfile);
+      } catch (caught) {
+        if (active) setInitialError(caught instanceof Error ? caught.message : "Falha ao verificar a sessão.");
+      } finally {
+        if (active) setInitializing(false);
+      }
+    }
+    void hydrate();
+    const { data: listener } = db.auth.onAuthStateChange((_event, session) => {
+      if (!session) setChefProfile(null);
+    });
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [db]);
+
+  async function signOut() {
+    const { error } = await db.auth.signOut();
+    if (error) throw error;
+    setChefProfile(null);
+  }
+
+  if (initializing) return <div className="page-loading"><span className="spinner" /> Carregando painel da gestão...</div>;
+  if (initialError) {
+    return (
+      <main className="auth-page">
+        <div className="notice error-notice">{initialError}</div>
+        <button className="secondary-button" onClick={() => window.location.reload()}>Tentar novamente</button>
+        <button className="back-link" onClick={onHome}>Voltar ao início</button>
+      </main>
+    );
+  }
+  if (!chefProfile) return <AuthGate mode="chef" onHome={onHome} onAuthenticated={setChefProfile} />;
+  return <ChefDashboard chefProfile={chefProfile} onHome={onHome} onSignOut={signOut} />;
+}
+
+function ChefDashboard({
+  chefProfile,
+  onHome,
+  onSignOut,
+}: {
+  chefProfile: DriverProfile;
+  onHome: () => void;
+  onSignOut: () => Promise<void>;
+}) {
   const [drivers, setDrivers] = useState<DriverProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
@@ -52,7 +122,7 @@ export function ChefWorkspace({ onHome }: { onHome: () => void }) {
   const [notice, setNotice] = useState("");
   const [correctionError, setCorrectionError] = useState("");
   const [correctingId, setCorrectingId] = useState("");
-  const db = requirePublicSupabase();
+  const db = requireSupabase();
   const selectedDriver = drivers.find((driver) => driver.id === selectedId) ?? null;
 
   async function reversePayment(entry: LedgerEntry) {
@@ -60,7 +130,7 @@ export function ChefWorkspace({ onHome }: { onHome: () => void }) {
     setCorrectionError("");
     setCorrectingId(entry.id);
     try {
-      await reversePaymentEntry(entry, "chef", null);
+      await reversePaymentEntry(entry, "chef", chefProfile.id);
       await loadSelected(selectedId);
     } catch (caught) {
       setCorrectionError(caught instanceof Error ? caught.message : "Não foi possível estornar o pagamento.");
@@ -161,10 +231,22 @@ export function ChefWorkspace({ onHome }: { onHome: () => void }) {
 
   return (
     <main className="workspace-page chef-page">
-      <header className="workspace-header"><div className="workspace-brand"><a className="brand" href={window.location.pathname}><span className="brand-mark"><Bike size={20} /></span><span><strong>rota certa</strong><small>entregas em movimento</small></span></a><span className="mode-chip chef-chip"><Store size={13} /> GESTÃO</span></div><div className="header-user"><span className="public-label"><span className="live-dot" /> ACESSO PELO LINK</span><button className="icon-button" title="Voltar ao início" onClick={onHome}><ArrowLeft size={17} /></button></div></header>
+      <header className="workspace-header">
+        <div className="workspace-brand">
+          <a className="brand" href={window.location.pathname}>
+            <span className="brand-mark"><Bike size={20} /></span>
+            <span><strong>rota certa</strong><small>entregas em movimento</small></span>
+          </a>
+          <span className="mode-chip chef-chip"><Store size={13} /> GESTÃO</span>
+        </div>
+        <div className="header-user">
+          <span className="driver-pill"><UserRound size={15} /> {chefProfile.display_name}</span>
+          <button className="icon-button" title="Voltar ao início" onClick={onHome}><ArrowLeft size={17} /></button>
+          <button className="icon-button" title="Sair" onClick={() => void onSignOut()}><LogOut size={17} /></button>
+        </div>
+      </header>
       <div className="workspace-content">
         <div className="chef-welcome"><div><span className="eyebrow">VISÃO DA OPERAÇÃO</span><h1>O trabalho, <em>bem acompanhado.</em></h1><p>Histórico claro para fechar cada rota e cada pagamento.</p></div><div className="chef-date">{new Intl.DateTimeFormat("pt-BR", { dateStyle: "full" }).format(new Date())}</div></div>
-        <div className="notice warning-notice public-warning"><AlertTriangle size={18} /><span><strong>Este modo não tem autenticação.</strong> Qualquer pessoa com acesso ao link pode consultar dados, visualizar comprovantes e criar pagamentos que alteram os saldos.</span></div>
         {error && <div role="alert" className="notice error-notice">{error} <button className="text-action" onClick={() => loadDrivers().then(() => loadSelected(selectedId)).catch((caught: unknown) => setError(String(caught)))}>Tentar novamente</button></div>}
         {notice && <div className="notice success-notice">{notice}</div>}
         {correctionError && <div role="alert" className="notice error-notice">{correctionError}</div>}
@@ -195,9 +277,9 @@ export function ChefWorkspace({ onHome }: { onHome: () => void }) {
                 const effect = ledgerEffectCents(entry);
                 const image = entry.receipt_path ? publicReceiptUrl(entry.receipt_path) : null;
                 const hasCorrection = entries.some((candidate) => candidate.correction_of === entry.id);
-                return <article className="chef-ledger-row" key={entry.id}><span className={`ledger-dot ${effect >= 0 ? "positive" : "negative"}`} /><div className="ledger-copy"><strong>{labelForEntry(entry.entry_type)}</strong><small>{entry.description} · {formatDate(entry.effective_at)} · {entry.source_mode === "driver" ? "Entregador" : entry.source_mode === "chef" ? "Chefe" : "Sistema"}</small>{entry.correction_of && <small>Correção de lançamento {entry.correction_of.slice(0, 8)}</small>}{image && <a className="inline-link" href={image} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir comprovante bancário</a>}{entry.entry_type === "payment_to_driver" && (hasCorrection ? <small className="positive-text">Estornado</small> : <button className="text-action correction-action" onClick={() => reversePayment(entry)} disabled={correctingId === entry.id}>{correctingId === entry.id ? "Estornando..." : "Estornar pagamento"}</button>)}</div><strong className={`ledger-amount ${effect > 0 ? "positive-text" : effect < 0 ? "negative-text" : ""}`}>{effect > 0 ? "+" : effect < 0 ? "−" : ""}{formatMoney(entry.amount_cents)}</strong></article>;
+                return <article className="chef-ledger-row" key={entry.id}><span className={`ledger-dot ${effect >= 0 ? "positive" : "negative"}`} /><div className="ledger-copy"><strong>{labelForEntry(entry.entry_type)}</strong><small><RichText text={entry.description} /> · {formatDate(entry.effective_at)} · {entry.source_mode === "driver" ? "Entregador" : entry.source_mode === "chef" ? "Chefe" : "Sistema"}</small>{entry.correction_of && <small>Correção de lançamento {entry.correction_of.slice(0, 8)}</small>}{image && <a className="inline-link" href={image} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir comprovante bancário</a>}{entry.entry_type === "payment_to_driver" && (hasCorrection ? <small className="positive-text">Estornado</small> : <button className="text-action correction-action" onClick={() => reversePayment(entry)} disabled={correctingId === entry.id}>{correctingId === entry.id ? "Estornando..." : "Estornar pagamento"}</button>)}</div><strong className={`ledger-amount ${effect > 0 ? "positive-text" : effect < 0 ? "negative-text" : ""}`}>{effect > 0 ? "+" : effect < 0 ? "−" : ""}{formatMoney(entry.amount_cents)}</strong></article>;
               })}{filteredEntries.length === 0 && <div className="empty-state"><FileText size={24} /><strong>Nenhum lançamento neste período</strong><span>Altere o filtro ou aguarde novos registros.</span></div>}</div>
-              <div className="history-list chef-delivery-list"><h3>Pedidos no período <span>{filteredDeliveries.length}</span></h3>{filteredDeliveries.map((delivery) => <article className="chef-delivery-row" key={delivery.id}><div><strong>{delivery.customer_name || "Cliente"}</strong><small>{formatDate(delivery.order_date)} · {delivery.address}{delivery.reference ? ` · ${delivery.reference}` : ""}</small><small>{(delivery.items ?? []).map((item) => `${item.quantity}× ${item.name}`).join(" · ") || "Itens não informados"}</small><a className="inline-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir no Maps</a></div><div className="chef-delivery-value"><span className={`status-pill status-${delivery.customer_payment_status}`}>{delivery.customer_payment_status === "paid" ? "Pago pelo cliente" : delivery.customer_payment_status === "unpaid" ? "A receber" : delivery.customer_payment_status === "pending" ? "Pendente" : "Não identificado"}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <small>Pedido {formatMoney(delivery.order_total_cents)}</small>}</div></article>)}</div>
+              <div className="history-list chef-delivery-list"><h3>Pedidos no período <span>{filteredDeliveries.length}</span></h3>{filteredDeliveries.map((delivery) => <article className="chef-delivery-row" key={delivery.id}><div><strong><RichText text={delivery.customer_name || "Cliente"} /></strong><small>{formatDate(delivery.order_date)} · <RichText text={`${delivery.address}${delivery.reference ? ` · ${delivery.reference}` : ""}`} /></small><small><RichText text={(delivery.items ?? []).map((item) => `${item.quantity}× ${item.name}`).join(" · ") || "Itens não informados"} /></small><a className="inline-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir no Maps</a></div><div className="chef-delivery-value"><span className={`status-pill status-${delivery.customer_payment_status}`}>{delivery.customer_payment_status === "paid" ? "Pago pelo cliente" : delivery.customer_payment_status === "unpaid" ? "A receber" : delivery.customer_payment_status === "pending" ? "Pendente" : "Não identificado"}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <small>Pedido {formatMoney(delivery.order_total_cents)}</small>}</div></article>)}</div>
             </>}
           </section>}
         </>}

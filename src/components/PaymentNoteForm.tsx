@@ -4,7 +4,7 @@ import { AlertTriangle, Camera, CheckCircle2, FileImage, LoaderCircle, ScanLine,
 import { parseBankReceipt, parseMoneyCents } from "../lib/domain";
 import type { DriverProfile, ParsedBankReceipt } from "../lib/domain";
 import { recognizeImage } from "../lib/ocr";
-import { requirePublicSupabase, requireSupabase } from "../lib/supabase";
+import { requireSupabase } from "../lib/supabase";
 
 interface PaymentNoteFormProps {
   driver: DriverProfile;
@@ -129,7 +129,7 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
       setError(caught instanceof Error ? caught.message : "Informe uma data e hora válidas.");
       return;
     }
-    const db = mode === "chef" ? requirePublicSupabase() : requireSupabase();
+    const db = requireSupabase();
     const transactionReference = reference.trim() || null;
     setSaving(true);
     let saved = false;
@@ -170,12 +170,11 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
       });
       if (uploadError) throw new Error(`Não foi possível guardar a imagem do comprovante: ${uploadError.message}`);
 
-      let createdBy: string | null = null;
-      if (mode === "driver") {
-        const { data: sessionResult, error: sessionError } = await db.auth.getSession();
-        if (sessionError || !sessionResult.session?.user) throw new Error(`Não foi possível confirmar o usuário atual${sessionError ? `: ${sessionError.message}` : "."}`);
-        createdBy = sessionResult.session.user.id;
+      const { data: sessionResult, error: sessionError } = await db.auth.getSession();
+      if (sessionError || !sessionResult.session?.user) {
+        throw new Error(`Não foi possível confirmar o usuário atual${sessionError ? `: ${sessionError.message}` : "."}`);
       }
+      const createdBy: string = sessionResult.session.user.id;
       const transactionDescription = [
         description.trim() || "Pagamento bancário",
         payer.trim() ? `Pagador: ${payer.trim()}` : "",

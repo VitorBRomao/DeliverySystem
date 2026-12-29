@@ -38,7 +38,7 @@ function SetupNotice() {
           <li>Configure as variáveis <code>VITE_SUPABASE_URL</code> e <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> a partir de <code>.env.example</code>.</li>
           <li>Implante a função <code>register-driver</code> e configure a chave de serviço apenas no ambiente da função.</li>
         </ol>
-        <div className="notice warning-notice"><ShieldAlert size={18} /> O modo Chefe é público por decisão do produto. Seus dados e imagens poderão ser acessados por quem encontrar o link.</div>
+        <div className="notice warning-notice"><ShieldAlert size={18} /> Tanto o modo Entregador quanto o modo Chefe exigem cadastro e login com PIN.</div>
       </section>
     </main>
   );

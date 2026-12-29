@@ -1,12 +1,12 @@
 import type { LedgerEntry } from "./domain";
-import { requirePublicSupabase, requireSupabase } from "./supabase";
+import { requireSupabase } from "./supabase";
 
 export async function reversePaymentEntry(
   entry: LedgerEntry,
   mode: "driver" | "chef",
   actorId: string | null,
 ): Promise<void> {
-  const db = mode === "chef" ? requirePublicSupabase() : requireSupabase();
+  const db = requireSupabase();
   if (entry.entry_type !== "payment_to_driver" || entry.transaction_status !== "completed") {
     throw new Error("Somente pagamentos concluídos podem ser estornados.");
   }

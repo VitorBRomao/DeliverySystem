@@ -6,6 +6,7 @@ import {
   Phone, Plus, ReceiptText, ScanLine, Trash2,
 } from "lucide-react";
 import { AuthGate } from "./AuthGate";
+import { RichText } from "./RichText";
 import { PaymentNoteForm } from "./PaymentNoteForm";
 import { deliveryFeeCents, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, shiftHours, shiftWageCents } from "../lib/domain";
 import type { DeliveryPricing, DeliveryRow, DriverProfile, LedgerEntry, LedgerType, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
@@ -102,7 +103,10 @@ export function DriverWorkspace({ onHome }: { onHome: () => void }) {
           .eq("id", data.session.user.id)
           .maybeSingle();
         if (profileError) throw new Error(`Não foi possível carregar seu perfil: ${profileError.message}`);
-        if (!row) throw new Error("Sua sessão não tem um perfil de entregador associado.");
+        if (!row) {
+          if (active) setProfile(null);
+          return;
+        }
         if (active) setProfile(row as DriverProfile);
       } catch (caught) {
         if (active) setInitialError(caught instanceof Error ? caught.message : "Falha ao verificar a sessão.");
@@ -608,16 +612,16 @@ function DriverHistory({ profile, deliveries, entries, shifts, onSaved }: { prof
       }, {});
       const rawPhoneDigits = delivery.phone.replace(/\D/g, "");
       const phoneDigits = rawPhoneDigits ? rawPhoneDigits.length <= 11 ? `55${rawPhoneDigits}` : rawPhoneDigits : "";
-      return <article className="delivery-card" key={delivery.id}><div className="delivery-card-top"><span className="eyebrow">PEDIDO · {dateTimeLabel(delivery.order_date)}</span><span className={`status-pill status-${delivery.customer_payment_status}`}>{statusLabels[delivery.customer_payment_status]}</span></div><h3>{delivery.customer_name || "Cliente"}</h3><p className="address-line"><MapPin size={15} /> {delivery.address}{delivery.reference ? ` · ${delivery.reference}` : ""}</p>
+      return <article className="delivery-card" key={delivery.id}><div className="delivery-card-top"><span className="eyebrow">PEDIDO · {dateTimeLabel(delivery.order_date)}</span><span className={`status-pill status-${delivery.customer_payment_status}`}>{statusLabels[delivery.customer_payment_status]}</span></div><h3><RichText text={delivery.customer_name || "Cliente"} /></h3><p className="address-line"><MapPin size={15} /> <RichText text={`${delivery.address}${delivery.reference ? ` · ${delivery.reference}` : ""}`} /></p>
         <div className="delivery-actions"><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer">Abrir no Maps <ArrowUpRight size={14} /></a>{phoneDigits && <><a href={`tel:${phoneDigits}`}><Phone size={14} /> Ligar</a><a href={`https://wa.me/${phoneDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a></>}</div>
-        {Object.entries(groups).map(([name, list]) => <div className="item-summary" key={name}><strong>{name}</strong><span>{list.map((item) => `${item.quantity}× ${item.name}`).join(" · ")}</span></div>)}
+        {Object.entries(groups).map(([name, list]) => <div className="item-summary" key={name}><strong>{name}</strong><span><RichText text={list.map((item) => `${item.quantity}× ${item.name}`).join(" · ")} /></span></div>)}
         <div className="delivery-card-bottom"><span>{zoneLabels[delivery.zone]}{delivery.elevated ? ` · Elevação ${formatMoney(delivery.elevation_surcharge_cents)}` : ""}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <span>Pedido {formatMoney(delivery.order_total_cents)}</span>}</div>
       </article>;
     })}</div>}
     {filter !== "delivery" && <div className="history-list"><h3>Movimentações financeiras</h3>{filteredEntries.map((entry) => {
       const effect = entryEffect(entry);
       const hasCorrection = entries.some((candidate) => candidate.correction_of === entry.id);
-      return <div className="ledger-row" key={entry.id}><span className={`ledger-dot ${effect >= 0 ? "positive" : "negative"}`} /><div className="ledger-copy"><strong>{ledgerTypeLabel(entry.entry_type)}</strong><small>{entry.description} · {dateTimeLabel(entry.effective_at)} · {entry.source_mode === "driver" ? "Entregador" : entry.source_mode === "chef" ? "Chefe" : "Sistema"}</small>{entry.receipt_path && <a className="inline-link" href={publicReceiptUrl(entry.receipt_path)} target="_blank" rel="noreferrer">Comprovante anexado <ArrowUpRight size={13} /></a>}{entry.entry_type === "payment_to_driver" && (hasCorrection ? <small className="positive-text">Estornado</small> : <button className="text-action correction-action" onClick={() => reverse(entry)} disabled={correctingId === entry.id}>{correctingId === entry.id ? "Estornando..." : "Estornar pagamento"}</button>)}</div><strong className={`ledger-amount ${effect > 0 ? "positive-text" : effect < 0 ? "negative-text" : ""}`}>{effect > 0 ? "+" : effect < 0 ? "−" : ""}{formatMoney(entry.amount_cents)}</strong></div>;
+      return <div className="ledger-row" key={entry.id}><span className={`ledger-dot ${effect >= 0 ? "positive" : "negative"}`} /><div className="ledger-copy"><strong>{ledgerTypeLabel(entry.entry_type)}</strong><small><RichText text={entry.description} /> · {dateTimeLabel(entry.effective_at)} · {entry.source_mode === "driver" ? "Entregador" : entry.source_mode === "chef" ? "Chefe" : "Sistema"}</small>{entry.receipt_path && <a className="inline-link" href={publicReceiptUrl(entry.receipt_path)} target="_blank" rel="noreferrer">Comprovante anexado <ArrowUpRight size={13} /></a>}{entry.entry_type === "payment_to_driver" && (hasCorrection ? <small className="positive-text">Estornado</small> : <button className="text-action correction-action" onClick={() => reverse(entry)} disabled={correctingId === entry.id}>{correctingId === entry.id ? "Estornando..." : "Estornar pagamento"}</button>)}</div><strong className={`ledger-amount ${effect > 0 ? "positive-text" : effect < 0 ? "negative-text" : ""}`}>{effect > 0 ? "+" : effect < 0 ? "−" : ""}{formatMoney(entry.amount_cents)}</strong></div>;
     })}{filteredEntries.length === 0 && <div className="empty-state"><History size={24} /><strong>Nenhum lançamento neste filtro</strong><span>Os movimentos aparecerão aqui conforme forem registrados.</span></div>}</div>}
     {deliveries.length === 0 && filter !== "finance" && <div className="empty-state"><ReceiptText size={24} /><strong>Suas entregas aparecerão aqui</strong><span>Registre seu primeiro pedido para começar.</span></div>}
   </section>;
