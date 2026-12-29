@@ -1,0 +1,4 @@
+project_id = "rota-certa-delivery"
+
+[functions.register-driver]
+verify_jwt = false

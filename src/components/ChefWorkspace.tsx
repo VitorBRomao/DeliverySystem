@@ -1,0 +1,208 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle, ArrowLeft, ArrowUpRight, Bike, Download, ExternalLink,
+  FileText, Printer, Store, UserRound, Wallet,
+} from "lucide-react";
+import { PaymentNoteForm } from "./PaymentNoteForm";
+import {
+  formatMoney, ledgerEffectCents, payableBalanceCents,
+} from "../lib/domain";
+import type { DeliveryRow, DriverProfile, LedgerEntry, LedgerType, PaymentStatus } from "../lib/domain";
+import { publicReceiptUrl, requirePublicSupabase } from "../lib/supabase";
+import { reversePaymentEntry } from "../lib/ledger";
+
+type ChefTab = "overview" | "payment";
+
+function labelForEntry(type: LedgerType) {
+  const labels: Record<LedgerType, string> = {
+    delivery_fee: "Frete",
+    elevation_surcharge: "Alta elevação",
+    shift_wage: "Diária",
+    payment_to_driver: "Pagamento ao entregador",
+    advance: "Adiantamento",
+    product_consumption: "Consumo de produtos",
+    adjustment_credit: "Ajuste positivo",
+    adjustment_debit: "Ajuste negativo",
+    customer_payment: "Pagamento do cliente",
+  };
+  return labels[type];
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
+
+function csvCell(value: string | number) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+export function ChefWorkspace({ onHome }: { onHome: () => void }) {
+  const [drivers, setDrivers] = useState<DriverProfile[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [deliveries, setDeliveries] = useState<DeliveryRow[]>([]);
+  const [tab, setTab] = useState<ChefTab>("overview");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [entryTypeFilter, setEntryTypeFilter] = useState<LedgerType | "all">("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<PaymentStatus | "all">("all");
+  const [loadingDrivers, setLoadingDrivers] = useState(true);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [correctionError, setCorrectionError] = useState("");
+  const [correctingId, setCorrectingId] = useState("");
+  const db = requirePublicSupabase();
+  const selectedDriver = drivers.find((driver) => driver.id === selectedId) ?? null;
+
+  async function reversePayment(entry: LedgerEntry) {
+    if (!window.confirm(`Estornar o pagamento de ${formatMoney(entry.amount_cents)}? O valor será somado novamente ao saldo devido.`)) return;
+    setCorrectionError("");
+    setCorrectingId(entry.id);
+    try {
+      await reversePaymentEntry(entry, "chef", null);
+      await loadSelected(selectedId);
+    } catch (caught) {
+      setCorrectionError(caught instanceof Error ? caught.message : "Não foi possível estornar o pagamento.");
+    } finally {
+      setCorrectingId("");
+    }
+  }
+
+  const loadDrivers = useCallback(async () => {
+    setError("");
+    const { data, error: queryError } = await db.from("driver_profiles").select("id, display_name, created_at").order("display_name");
+    if (queryError) throw new Error(`Não foi possível carregar entregadores: ${queryError.message}`);
+    const rows = (data ?? []) as DriverProfile[];
+    setDrivers(rows);
+    setSelectedId((current) => current && rows.some((row) => row.id === current) ? current : rows[0]?.id ?? "");
+  }, [db]);
+
+  const loadSelected = useCallback(async (driverId: string) => {
+    if (!driverId) {
+      setEntries([]);
+      setDeliveries([]);
+      return;
+    }
+    setLoadingDetails(true);
+    setError("");
+    try {
+      const [entryResult, deliveryResult] = await Promise.all([
+        db.from("ledger_entries").select("*").eq("driver_id", driverId).order("effective_at", { ascending: false }),
+        db.from("deliveries").select("*").eq("driver_id", driverId).order("order_date", { ascending: false }),
+      ]);
+      const queryError = entryResult.error ?? deliveryResult.error;
+      if (queryError) throw new Error(`Não foi possível carregar o histórico: ${queryError.message}`);
+      setEntries((entryResult.data ?? []) as LedgerEntry[]);
+      setDeliveries((deliveryResult.data ?? []) as DeliveryRow[]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Não foi possível carregar o histórico.");
+    } finally {
+      setLoadingDetails(false);
+    }
+  }, [db]);
+
+  useEffect(() => {
+    loadDrivers().catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "Não foi possível carregar os entregadores."))
+      .finally(() => setLoadingDrivers(false));
+  }, [loadDrivers]);
+  useEffect(() => {
+    void loadSelected(selectedId);
+  }, [loadSelected, selectedId]);
+
+  const filteredEntries = useMemo(() => entries.filter((entry) => {
+    const timestamp = new Date(entry.effective_at);
+    const date = `${timestamp.getFullYear()}-${String(timestamp.getMonth() + 1).padStart(2, "0")}-${String(timestamp.getDate()).padStart(2, "0")}`;
+    return (!fromDate || date >= fromDate)
+      && (!toDate || date <= toDate)
+      && (entryTypeFilter === "all" || entry.entry_type === entryTypeFilter);
+  }), [entries, entryTypeFilter, fromDate, toDate]);
+  const filteredDeliveries = useMemo(() => deliveries.filter((delivery) => {
+    const timestamp = new Date(delivery.order_date);
+    const date = `${timestamp.getFullYear()}-${String(timestamp.getMonth() + 1).padStart(2, "0")}-${String(timestamp.getDate()).padStart(2, "0")}`;
+    return (!fromDate || date >= fromDate)
+      && (!toDate || date <= toDate)
+      && (paymentStatusFilter === "all" || delivery.customer_payment_status === paymentStatusFilter);
+  }), [deliveries, fromDate, paymentStatusFilter, toDate]);
+  const balance = useMemo(() => payableBalanceCents(entries), [entries]);
+  const totals = useMemo(() => {
+    const sum = (types: LedgerType[]) => filteredEntries.filter((entry) => types.includes(entry.entry_type)).reduce((value, entry) => value + entry.amount_cents, 0);
+    return {
+      earnings: sum(["delivery_fee", "elevation_surcharge", "shift_wage", "adjustment_credit"]),
+      payments: sum(["payment_to_driver", "advance"]),
+      consumption: sum(["product_consumption", "adjustment_debit"]),
+      deliveryCount: filteredDeliveries.length,
+    };
+  }, [filteredEntries, filteredDeliveries.length]);
+
+  function exportCsv() {
+    const header = ["Data", "Entregador", "Tipo", "Descrição", "Valor (R$)", "Efeito no saldo (R$)", "Origem", "Referência bancária"];
+    const rows = filteredEntries.map((entry) => [
+      formatDate(entry.effective_at),
+      selectedDriver?.display_name ?? "",
+      labelForEntry(entry.entry_type),
+      entry.description,
+      (entry.amount_cents / 100).toFixed(2),
+      (ledgerEffectCents(entry) / 100).toFixed(2),
+      entry.source_mode,
+      entry.transaction_reference ?? "",
+    ]);
+    const content = [header, ...rows].map((row) => row.map(csvCell).join(";")).join("\r\n");
+    const blob = new Blob(["\ufeff", content], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `historico-${(selectedDriver?.display_name ?? "entregador").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice("Arquivo CSV preparado para download.");
+    window.setTimeout(() => setNotice(""), 4000);
+  }
+
+  return (
+    <main className="workspace-page chef-page">
+      <header className="workspace-header"><div className="workspace-brand"><a className="brand" href={window.location.pathname}><span className="brand-mark"><Bike size={20} /></span><span><strong>rota certa</strong><small>entregas em movimento</small></span></a><span className="mode-chip chef-chip"><Store size={13} /> GESTÃO</span></div><div className="header-user"><span className="public-label"><span className="live-dot" /> ACESSO PELO LINK</span><button className="icon-button" title="Voltar ao início" onClick={onHome}><ArrowLeft size={17} /></button></div></header>
+      <div className="workspace-content">
+        <div className="chef-welcome"><div><span className="eyebrow">VISÃO DA OPERAÇÃO</span><h1>O trabalho, <em>bem acompanhado.</em></h1><p>Histórico claro para fechar cada rota e cada pagamento.</p></div><div className="chef-date">{new Intl.DateTimeFormat("pt-BR", { dateStyle: "full" }).format(new Date())}</div></div>
+        <div className="notice warning-notice public-warning"><AlertTriangle size={18} /><span><strong>Este modo não tem autenticação.</strong> Qualquer pessoa com acesso ao link pode consultar dados, visualizar comprovantes e criar pagamentos que alteram os saldos.</span></div>
+        {error && <div role="alert" className="notice error-notice">{error} <button className="text-action" onClick={() => loadDrivers().then(() => loadSelected(selectedId)).catch((caught: unknown) => setError(String(caught)))}>Tentar novamente</button></div>}
+        {notice && <div className="notice success-notice">{notice}</div>}
+        {correctionError && <div role="alert" className="notice error-notice">{correctionError}</div>}
+
+        <section className="chef-select-panel"><div className="select-heading"><span className="panel-icon"><UserRound size={19} /></span><div><span className="eyebrow">EQUIPE</span><h2>Selecione um entregador</h2></div></div>
+          {loadingDrivers ? <div className="inline-loading"><span className="spinner" /> Carregando equipe...</div> : drivers.length === 0 ? <div className="empty-state"><UserRound size={23} /><strong>Nenhum entregador cadastrado</strong><span>Os perfis aparecem aqui depois do primeiro cadastro no modo Entregador.</span></div> : <select className="driver-select" value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setTab("overview"); }} aria-label="Selecione o entregador">{drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.display_name}</option>)}</select>}
+        </section>
+
+        {selectedDriver && <>
+          <section className="chef-balance-card">
+            <div className="balance-card-copy"><span className="eyebrow">SALDO DEVEDOR ATUAL</span><strong>{formatMoney(balance)}</strong><small>Valor que falta pagar a {selectedDriver.display_name}</small></div>
+            <div className="balance-card-actions"><button className="outline-light-button" onClick={() => window.print()}><Printer size={16} /> Imprimir histórico</button><button className="light-button" onClick={exportCsv}><Download size={16} /> Exportar CSV</button></div>
+            <div className="balance-orbit" aria-hidden="true" />
+          </section>
+          <div className="chef-stats">
+            <div><span className="stat-label"><ArrowUpRight size={15} /> GANHOS NO PERÍODO</span><strong>{formatMoney(totals.earnings)}</strong></div>
+            <div><span className="stat-label"><Wallet size={15} /> PAGAMENTOS / ADIANTAMENTOS</span><strong>{formatMoney(totals.payments)}</strong></div>
+            <div><span className="stat-label"><FileText size={15} /> CONSUMO / DESCONTOS</span><strong>{formatMoney(totals.consumption)}</strong></div>
+            <div><span className="stat-label"><Bike size={15} /> ENTREGAS NO PERÍODO</span><strong>{totals.deliveryCount}</strong></div>
+          </div>
+
+          <nav className="tabs-nav chef-tabs" aria-label="Seções da gestão"><button className={tab === "overview" ? "tab-button active" : "tab-button"} onClick={() => setTab("overview")}><FileText size={17} /> Histórico</button><button className={tab === "payment" ? "tab-button active" : "tab-button"} onClick={() => setTab("payment")}><Wallet size={17} /> Registrar pagamento</button></nav>
+          {tab === "payment" ? <PaymentNoteForm key={selectedDriver.id} driver={selectedDriver} mode="chef" balanceCents={balance} onSaved={() => loadSelected(selectedId)} /> : <section className="panel chef-history">
+            <div className="panel-heading"><div><span className="eyebrow">CONTA DO ENTREGADOR</span><h2>Histórico completo</h2><p>Pedidos, turnos e movimentações financeiras.</p></div><span className="panel-icon"><FileText size={19} /></span></div>
+            <div className="filter-row date-filters"><label>De<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label><label>Até<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label><label>Tipo<select value={entryTypeFilter} onChange={(event) => setEntryTypeFilter(event.target.value as LedgerType | "all")}><option value="all">Todos</option><option value="delivery_fee">Fretes</option><option value="elevation_surcharge">Elevação</option><option value="shift_wage">Diárias</option><option value="payment_to_driver">Pagamentos</option><option value="advance">Adiantamentos</option><option value="product_consumption">Consumo</option><option value="adjustment_credit">Ajustes positivos</option><option value="adjustment_debit">Ajustes negativos</option><option value="customer_payment">Pagamentos de clientes</option></select></label><label>Status do pedido<select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value as PaymentStatus | "all")}><option value="all">Todos</option><option value="paid">Pago</option><option value="unpaid">A receber</option><option value="pending">Pendente</option><option value="unknown">Não identificado</option></select></label><span className="filter-count">{filteredEntries.length} lançamentos · {filteredDeliveries.length} pedidos</span></div>
+            {loadingDetails ? <div className="inline-loading"><span className="spinner" /> Atualizando histórico...</div> : <>
+              <div className="history-list chef-ledger-list"><h3>Movimentações financeiras</h3>{filteredEntries.map((entry) => {
+                const effect = ledgerEffectCents(entry);
+                const image = entry.receipt_path ? publicReceiptUrl(entry.receipt_path) : null;
+                const hasCorrection = entries.some((candidate) => candidate.correction_of === entry.id);
+                return <article className="chef-ledger-row" key={entry.id}><span className={`ledger-dot ${effect >= 0 ? "positive" : "negative"}`} /><div className="ledger-copy"><strong>{labelForEntry(entry.entry_type)}</strong><small>{entry.description} · {formatDate(entry.effective_at)} · {entry.source_mode === "driver" ? "Entregador" : entry.source_mode === "chef" ? "Chefe" : "Sistema"}</small>{entry.correction_of && <small>Correção de lançamento {entry.correction_of.slice(0, 8)}</small>}{image && <a className="inline-link" href={image} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir comprovante bancário</a>}{entry.entry_type === "payment_to_driver" && (hasCorrection ? <small className="positive-text">Estornado</small> : <button className="text-action correction-action" onClick={() => reversePayment(entry)} disabled={correctingId === entry.id}>{correctingId === entry.id ? "Estornando..." : "Estornar pagamento"}</button>)}</div><strong className={`ledger-amount ${effect > 0 ? "positive-text" : effect < 0 ? "negative-text" : ""}`}>{effect > 0 ? "+" : effect < 0 ? "−" : ""}{formatMoney(entry.amount_cents)}</strong></article>;
+              })}{filteredEntries.length === 0 && <div className="empty-state"><FileText size={24} /><strong>Nenhum lançamento neste período</strong><span>Altere o filtro ou aguarde novos registros.</span></div>}</div>
+              <div className="history-list chef-delivery-list"><h3>Pedidos no período <span>{filteredDeliveries.length}</span></h3>{filteredDeliveries.map((delivery) => <article className="chef-delivery-row" key={delivery.id}><div><strong>{delivery.customer_name || "Cliente"}</strong><small>{formatDate(delivery.order_date)} · {delivery.address}{delivery.reference ? ` · ${delivery.reference}` : ""}</small><small>{(delivery.items ?? []).map((item) => `${item.quantity}× ${item.name}`).join(" · ") || "Itens não informados"}</small><a className="inline-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Abrir no Maps</a></div><div className="chef-delivery-value"><span className={`status-pill status-${delivery.customer_payment_status}`}>{delivery.customer_payment_status === "paid" ? "Pago pelo cliente" : delivery.customer_payment_status === "unpaid" ? "A receber" : delivery.customer_payment_status === "pending" ? "Pendente" : "Não identificado"}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <small>Pedido {formatMoney(delivery.order_total_cents)}</small>}</div></article>)}</div>
+            </>}
+          </section>}
+        </>}
+      </div>
+      <footer className="app-footer"><span>ROTA CERTA <span className="sun-mark">✳</span> VISÃO CLARA DA OPERAÇÃO</span><a href={window.location.pathname}>Voltar à página inicial</a></footer>
+    </main>
+  );
+}
