@@ -22,16 +22,15 @@ Aplicação web em português para registrar pedidos, entregas, turnos e lançam
    supabase db push
    ```
 
-3. Defina o segredo usado somente pela função de cadastro e implante-a:
+3. Implante a função de cadastro:
 
    ```powershell
-   supabase secrets set SUPABASE_SERVICE_ROLE_KEY=SUA_SERVICE_ROLE_KEY
    supabase functions deploy register-driver
    ```
 
-   `SUPABASE_SERVICE_ROLE_KEY` nunca deve ser adicionada ao `.env.local` nem ao frontend. A função converte nome+PIN em uma credencial Supabase Auth interna; o PIN deve ter de 6 a 12 dígitos. O limite de cadastro é de cinco tentativas por IP por hora. A autenticação Supabase também aplica seus próprios limites de login.
+   O runtime fornece as chaves privilegiadas à função. Não copie chaves secretas para o código, `.env.local`, GitHub Actions ou frontend. A função converte nome+PIN em uma credencial Supabase Auth interna; o PIN deve ter de 6 a 12 dígitos. O limite de cadastro é de cinco tentativas por IP por hora. A autenticação Supabase também aplica seus próprios limites de login.
 
-4. Configure os valores `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` no `.env.local` para desenvolvimento. No GitHub, adicione os mesmos valores como Actions secrets com os nomes `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
+4. Configure `VITE_SUPABASE_URL` e a chave publicável `VITE_SUPABASE_PUBLISHABLE_KEY` no `.env.local` para desenvolvimento. No GitHub, adicione esses valores como Actions secrets com os nomes `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY`. A chave publicável pode aparecer no navegador; nunca use uma chave `sb_secret_` no frontend.
 
 ## GitHub Pages
 

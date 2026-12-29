@@ -1,11 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim();
-const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+const publicKey =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
-export const supabaseConfigured = Boolean(url && anonKey);
+export const supabaseConfigured = Boolean(url && publicKey);
 export const supabase = supabaseConfigured
-  ? createClient(url!, anonKey!, {
+  ? createClient(url!, publicKey!, {
       auth: {
         autoRefreshToken: true,
         persistSession: true,
@@ -14,7 +16,7 @@ export const supabase = supabaseConfigured
     })
   : null;
 export const publicSupabase = supabaseConfigured
-  ? createClient(url!, anonKey!, {
+  ? createClient(url!, publicKey!, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
@@ -25,7 +27,7 @@ export const publicSupabase = supabaseConfigured
 
 export function requireSupabase() {
   if (!supabase) {
-    throw new Error("Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para conectar o sistema ao Supabase.");
+    throw new Error("Configure VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY para conectar o sistema ao Supabase.");
   }
   return supabase;
 }

@@ -17,6 +17,22 @@ function normalizeLoginName(name: string): string {
   return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
 }
 
+function getServiceRoleKey(): string | undefined {
+  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS");
+  if (secretKeysJson) {
+    const secretKeys: unknown = JSON.parse(secretKeysJson);
+    if (
+      typeof secretKeys === "object" &&
+      secretKeys !== null &&
+      "default" in secretKeys &&
+      typeof secretKeys.default === "string"
+    ) {
+      return secretKeys.default;
+    }
+  }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+}
+
 async function loginEmailForName(name: string): Promise<string> {
   const input = new TextEncoder().encode(normalizeLoginName(name));
   const digest = await crypto.subtle.digest("SHA-256", input);
@@ -45,7 +61,7 @@ Deno.serve(async (request: Request) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceRoleKey = getServiceRoleKey();
   if (!supabaseUrl || !serviceRoleKey) {
     console.error("Supabase registration secrets are missing.");
     return jsonResponse({ error: "O cadastro ainda não está configurado no servidor." }, 500);

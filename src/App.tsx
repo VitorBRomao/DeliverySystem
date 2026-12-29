@@ -35,7 +35,7 @@ function SetupNotice() {
         <p>O projeto precisa das credenciais do seu backend para salvar entregas, turnos e pagamentos com segurança operacional.</p>
         <ol>
           <li>Crie um projeto Supabase e aplique o arquivo de migração em <code>supabase/migrations</code>.</li>
-          <li>Configure as variáveis <code>VITE_SUPABASE_URL</code> e <code>VITE_SUPABASE_ANON_KEY</code> a partir de <code>.env.example</code>.</li>
+          <li>Configure as variáveis <code>VITE_SUPABASE_URL</code> e <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> a partir de <code>.env.example</code>.</li>
           <li>Implante a função <code>register-driver</code> e configure a chave de serviço apenas no ambiente da função.</li>
         </ol>
         <div className="notice warning-notice"><ShieldAlert size={18} /> O modo Chefe é público por decisão do produto. Seus dados e imagens poderão ser acessados por quem encontrar o link.</div>
