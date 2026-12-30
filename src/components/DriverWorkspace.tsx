@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Banknote, Bike, CalendarDays, Check, CircleHelp,
-  Clock3, FilePlus2, History, LogOut, MapPin, MessageCircle, PackagePlus,
-  Phone, Plus, ReceiptText, ScanLine, Trash2,
+  ArrowLeft, ArrowUpRight, Banknote, Bike, CalendarDays, Camera, Check, CircleHelp,
+  Clock3, ExternalLink, FilePlus2, History, LogOut, MapPin, MessageCircle, PackagePlus,
+  Phone, Plus, ReceiptText, ScanLine, Trash2, Upload,
 } from "lucide-react";
 import { AuthGate } from "./AuthGate";
 import { RichText } from "./RichText";
 import { PaymentNoteForm } from "./PaymentNoteForm";
-import { deliveryFeeCents, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, shiftHours, shiftWageCents } from "../lib/domain";
-import type { DeliveryPricing, DeliveryRow, DriverProfile, LedgerEntry, LedgerType, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
+import { deliveryFeeCents, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, platformConfirmationUrl, shiftHours, shiftWageCents } from "../lib/domain";
+import type { DeliveryPricing, DeliveryRow, DriverProfile, LedgerEntry, LedgerType, OrderPlatform, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
 import { recognizeImage } from "../lib/ocr";
 import { reversePaymentEntry } from "../lib/ledger";
 import { publicReceiptUrl, requireSupabase } from "../lib/supabase";
@@ -239,6 +239,10 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
   const [total, setTotal] = useState("");
   const [paymentStatus, setPaymentStatus] = useState<ParsedOrder["paymentStatus"]>("unknown");
   const [paymentMethod, setPaymentMethod] = useState("");
+  const [platform, setPlatform] = useState<OrderPlatform>("own");
+  const [orderLocator, setOrderLocator] = useState("");
+  const [confirmationLink, setConfirmationLink] = useState("");
+  const [confirmNotice, setConfirmNotice] = useState("");
   const [items, setItems] = useState<ReceiptItem[]>([]);
   const [zone, setZone] = useState<DeliveryRow["zone"]>("center");
   const [elevated, setElevated] = useState(false);
@@ -290,7 +294,23 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
     setTotal(parsed.totalCents === null ? "" : (parsed.totalCents / 100).toFixed(2).replace(".", ","));
     setPaymentStatus(parsed.paymentStatus);
     setPaymentMethod(parsed.paymentMethod);
+    setPlatform(parsed.platform);
+    setOrderLocator(parsed.orderLocator);
+    if (parsed.zone) setZone(parsed.zone);
     setItems(parsed.items);
+  }
+
+  function confirmPlatformDelivery() {
+    const url = platformConfirmationUrl(platform, orderLocator, confirmationLink);
+    if (!url) return;
+    const cleanLocator = orderLocator.trim();
+    if (cleanLocator) {
+      navigator.clipboard?.writeText(cleanLocator).catch(() => undefined);
+      setConfirmNotice(`Localizador ${cleanLocator} copiado! Informe apenas o código do cliente na página aberta.`);
+    } else {
+      setConfirmNotice("Página de confirmação aberta. Informe o localizador e o código do cliente.");
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function scanFile(event: ChangeEvent<HTMLInputElement>) {
@@ -371,6 +391,8 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
         order_total_cents: orderTotal,
         customer_payment_status: paymentStatus,
         customer_payment_method: paymentMethod.trim(),
+        platform,
+        order_locator: orderLocator.trim(),
         zone,
         base_fee_cents: baseFeeCents,
         elevated,
@@ -389,6 +411,10 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
       setTotal("");
       setPaymentStatus("unknown");
       setPaymentMethod("");
+      setPlatform("own");
+      setOrderLocator("");
+      setConfirmationLink("");
+      setConfirmNotice("");
       setItems([]);
       setElevated(false);
       setCustomFee("");
@@ -408,13 +434,23 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
   return (
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PEDIDO NOVO</span><h2>Registrar entrega</h2><p>Escaneie a nota ou preencha os dados manualmente.</p></div><span className="panel-icon"><ScanLine size={19} /></span></div>
-      <label className="upload-zone receipt-upload">
+      <div className="upload-zone receipt-upload">
         <span className="upload-icon">{scanning ? <span className="spinner" /> : <ScanLine size={23} />}</span>
         <strong>{scanning ? "Lendo a nota do pedido..." : file ? file.name : "Enviar ou fotografar nota do pedido"}</strong>
         <small>{scanning ? `OCR local ${scanProgress === null ? "" : `${Math.round(scanProgress * 100)}%`}` : "A imagem é processada neste dispositivo"}</small>
-        {!scanning && <span className="upload-action">Escolher imagem <ArrowUpRight size={15} /></span>}
-        <input type="file" accept="image/*" capture="environment" onChange={scanFile} disabled={scanning || saving} />
-      </label>
+        {!scanning && (
+          <div className="upload-actions">
+            <label className="upload-choice-button">
+              <Upload size={15} /> Escolher do dispositivo
+              <input type="file" accept="image/*" onChange={scanFile} disabled={scanning || saving} />
+            </label>
+            <label className="upload-choice-button">
+              <Camera size={15} /> Tirar foto
+              <input type="file" accept="image/*" capture="environment" onChange={scanFile} disabled={scanning || saving} />
+            </label>
+          </div>
+        )}
+      </div>
       {preview && <div className="order-preview"><img src={preview} alt="Prévia da nota do pedido" /><span>Revise os campos abaixo; o OCR pode cometer erros.</span></div>}
       {scanning && <div className="progress-track"><span style={{ width: `${Math.round((scanProgress ?? 0) * 100)}%` }} /></div>}
       {message && <div className="notice success-notice"><Check size={17} /> {message}</div>}
@@ -440,7 +476,18 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
           <label>Total do pedido (R$)<input value={total} onChange={(event) => setTotal(event.target.value)} inputMode="decimal" placeholder="0,00" /></label>
           <label>Pagamento do cliente<select value={paymentStatus} onChange={(event) => setPaymentStatus(event.target.value as ParsedOrder["paymentStatus"])}><option value="unknown">Não identificado</option><option value="paid">Pago</option><option value="unpaid">A receber</option><option value="pending">Pendente</option></select></label>
           <label>Forma de pagamento<input value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} placeholder="PIX, dinheiro, cartão..." /></label>
+          <label>Plataforma do pedido<select value={platform} onChange={(event) => setPlatform(event.target.value as OrderPlatform)}><option value="own">Própria</option><option value="ifood">iFood</option><option value="99food">99Food</option></select></label>
+          {platform !== "own" && <label>Localizador do pedido<input value={orderLocator} onChange={(event) => setOrderLocator(event.target.value)} placeholder="Código localizador da nota" /></label>}
+          {platform === "99food" && <label className="span-two">Link de confirmação 99Food (opcional)<input value={confirmationLink} onChange={(event) => setConfirmationLink(event.target.value)} placeholder="Cole aqui se a loja enviou um link específico" /></label>}
         </div>
+        {platform !== "own" && (
+          <div className="delivery-actions">
+            <button type="button" className="confirm-delivery-button" onClick={confirmPlatformDelivery}>
+              <ExternalLink size={14} /> Confirmar entrega ({platform === "ifood" ? "iFood" : "99Food"})
+            </button>
+          </div>
+        )}
+        {confirmNotice && <div className="notice info-notice"><Check size={16} /> {confirmNotice}</div>}
 
         <div className="form-section-title"><span>03</span><div><strong>Taxa de entrega</strong><small>Confirmada pelo endereço; não altera o valor pago pelo cliente.</small></div></div>
         <div className="form-grid">
@@ -581,8 +628,23 @@ function DriverHistory({ profile, deliveries, entries, shifts, onSaved }: { prof
   const [filter, setFilter] = useState<"all" | "delivery" | "finance">("all");
   const [correctionError, setCorrectionError] = useState("");
   const [correctingId, setCorrectingId] = useState("");
+  const [confirmFeedback, setConfirmFeedback] = useState("");
   const filteredEntries = entries.filter((entry) => filter === "all" || (filter === "delivery" ? entry.entry_type === "delivery_fee" || entry.entry_type === "elevation_surcharge" : entry.entry_type !== "delivery_fee" && entry.entry_type !== "elevation_surcharge"));
   const itemLabel: Record<ReceiptItem["category"], string> = { food: "Comidas", drink: "Bebidas", dessert: "Sobremesas", other: "Outros" };
+
+  function handleConfirmPlatform(delivery: DeliveryRow) {
+    const targetPlatform = delivery.platform ?? "own";
+    const locator = delivery.order_locator ?? "";
+    const url = platformConfirmationUrl(targetPlatform, locator);
+    if (!url) return;
+    if (locator.trim()) {
+      navigator.clipboard?.writeText(locator.trim()).catch(() => undefined);
+      setConfirmFeedback(`Localizador ${locator.trim()} copiado! Informe o código do cliente para finalizar.`);
+    } else {
+      setConfirmFeedback("Página de confirmação aberta.");
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 
   async function reverse(entry: LedgerEntry) {
     if (!window.confirm(`Estornar o pagamento de ${formatMoney(entry.amount_cents)}? O valor será somado novamente ao saldo devido.`)) return;
@@ -604,6 +666,7 @@ function DriverHistory({ profile, deliveries, entries, shifts, onSaved }: { prof
 
   return <section className="panel history-panel"><div className="panel-heading"><div><span className="eyebrow">TUDO EM UM SÓ LUGAR</span><h2>Meu histórico</h2><p>{deliveries.length} entregas · {entries.length} lançamentos · {shifts.length} turnos</p></div><span className="panel-icon"><History size={19} /></span></div>
     {correctionError && <div role="alert" className="notice error-notice">{correctionError}</div>}
+    {confirmFeedback && <div className="notice info-notice"><Check size={16} /> {confirmFeedback}</div>}
     <div className="filter-row"><div className="segmented-control">{(["all", "delivery", "finance"] as const).map((value) => <button key={value} className={filter === value ? "selected" : ""} onClick={() => setFilter(value)}>{value === "all" ? "Tudo" : value === "delivery" ? "Entregas" : "Financeiro"}</button>)}</div></div>
     {filter !== "finance" && deliveries.length > 0 && <div className="delivery-history">{deliveries.map((delivery) => {
       const groups = (delivery.items ?? []).reduce<Record<string, ReceiptItem[]>>((all, item) => {
@@ -612,8 +675,8 @@ function DriverHistory({ profile, deliveries, entries, shifts, onSaved }: { prof
       }, {});
       const rawPhoneDigits = delivery.phone.replace(/\D/g, "");
       const phoneDigits = rawPhoneDigits ? rawPhoneDigits.length <= 11 ? `55${rawPhoneDigits}` : rawPhoneDigits : "";
-      return <article className="delivery-card" key={delivery.id}><div className="delivery-card-top"><span className="eyebrow">PEDIDO · {dateTimeLabel(delivery.order_date)}</span><span className={`status-pill status-${delivery.customer_payment_status}`}>{statusLabels[delivery.customer_payment_status]}</span></div><h3><RichText text={delivery.customer_name || "Cliente"} /></h3><p className="address-line"><MapPin size={15} /> <RichText text={`${delivery.address}${delivery.reference ? ` · ${delivery.reference}` : ""}`} /></p>
-        <div className="delivery-actions"><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer">Abrir no Maps <ArrowUpRight size={14} /></a>{phoneDigits && <><a href={`tel:${phoneDigits}`}><Phone size={14} /> Ligar</a><a href={`https://wa.me/${phoneDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a></>}</div>
+      return <article className="delivery-card" key={delivery.id}><div className="delivery-card-top"><span className="eyebrow">PEDIDO · {dateTimeLabel(delivery.order_date)}</span><span className={`status-pill status-${delivery.customer_payment_status}`}>{statusLabels[delivery.customer_payment_status]}{delivery.customer_payment_method ? ` · ${delivery.customer_payment_method}` : ""}</span></div><h3><RichText text={delivery.customer_name || "Cliente"} /></h3><p className="address-line"><MapPin size={15} /> <RichText text={`${delivery.address}${delivery.reference ? ` · ${delivery.reference}` : ""}`} /></p>
+        <div className="delivery-actions"><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer">Abrir no Maps <ArrowUpRight size={14} /></a>{phoneDigits && <><a href={`tel:${phoneDigits}`}><Phone size={14} /> Ligar</a><a href={`https://wa.me/${phoneDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a></>}{(delivery.platform === "ifood" || delivery.platform === "99food") && <button type="button" className="confirm-delivery-button" onClick={() => handleConfirmPlatform(delivery)}><ExternalLink size={14} /> Confirmar entrega ({delivery.platform === "ifood" ? "iFood" : "99Food"})</button>}</div>
         {Object.entries(groups).map(([name, list]) => <div className="item-summary" key={name}><strong>{name}</strong><span><RichText text={list.map((item) => `${item.quantity}× ${item.name}`).join(" · ")} /></span></div>)}
         <div className="delivery-card-bottom"><span>{zoneLabels[delivery.zone]}{delivery.elevated ? ` · Elevação ${formatMoney(delivery.elevation_surcharge_cents)}` : ""}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <span>Pedido {formatMoney(delivery.order_total_cents)}</span>}</div>
       </article>;

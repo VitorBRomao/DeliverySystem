@@ -181,12 +181,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .panel-heading .panel-icon { flex: 0 0 auto; margin: 0; }
 .panel-heading h2, .select-heading h2 { margin: 5px 0 5px; color: var(--ink); font: 800 20px "Manrope", sans-serif; letter-spacing: -.6px; }
 .panel-heading p { margin: 0; color: #87938c; font-size: 11px; }
-.upload-zone { min-height: 135px; position: relative; display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 7px !important; padding: 18px; overflow: hidden; border: 1px dashed #bfd0c1; border-radius: 11px; color: #446751 !important; background: #f7faf5; text-align: center; cursor: pointer; }
+.upload-zone { min-height: 135px; position: relative; display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 7px !important; padding: 18px; overflow: hidden; border: 1px dashed #bfd0c1; border-radius: 11px; color: #446751 !important; background: #f7faf5; text-align: center; }
 .upload-zone:hover { border-color: #7da58a; background: #f2f8f0; }
-.upload-zone input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .upload-icon { width: 34px; height: 34px; display: grid; place-items: center; margin-bottom: 2px; border-radius: 10px; color: #467454; background: #e9f2e8; }
 .upload-zone strong { max-width: 90%; overflow: hidden; color: #365747; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .upload-zone small { color: #86948b; font-size: 10px; font-weight: 500; }
+.upload-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.upload-choice-button { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; overflow: hidden; border: 1px solid #bfd0c1; border-radius: 8px; background: #fff; color: #365747; font-size: 11px; font-weight: 700; cursor: pointer; }
+.upload-choice-button:hover { border-color: #467553; background: #eef6ee; }
+.upload-choice-button input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .upload-action { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; color: #427052; font-size: 10px; font-weight: 700; }
 .receipt-upload { margin-bottom: 18px; }
 .order-preview { display: flex; align-items: center; gap: 10px; margin: -7px 0 14px; color: #77887e; font-size: 10px; }
@@ -226,9 +229,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .delivery-card h3 { margin: 10px 0 6px; font: 700 14px "Manrope", sans-serif; }
 .address-line { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: #74847a; font-size: 10px; line-height: 1.55; }
 .address-line svg { flex: 0 0 auto; color: #789179; }
-.delivery-actions { display: flex; gap: 13px; margin: 10px 0; }
-.delivery-actions a, .inline-link { display: inline-flex; align-items: center; gap: 4px; color: #467553; font-size: 9px; font-weight: 700; text-decoration: none; }
-.delivery-actions a:hover, .inline-link:hover { text-decoration: underline; }
+.delivery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; margin: 10px 0; }
+.delivery-actions a, .delivery-actions button, .inline-link { display: inline-flex; align-items: center; gap: 4px; color: #467553; font-size: 9px; font-weight: 700; text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; }
+.delivery-actions a:hover, .delivery-actions button:hover, .inline-link:hover { text-decoration: underline; }
+.confirm-delivery-button { padding: 5px 10px !important; border-radius: 7px; background: #eef6ee !important; border: 1px solid #bfd0c1 !important; color: #2f5b3f !important; }
+.confirm-delivery-button:hover { background: #e1f0e1 !important; text-decoration: none !important; }
 .item-summary { display: grid; grid-template-columns: 80px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid #f0f2ee; color: #708075; font-size: 9px; }
 .item-summary strong { color: #526a58; }
 .delivery-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 7px; padding-top: 10px; border-top: 1px solid #edf0eb; color: #74847a; font-size: 9px; }

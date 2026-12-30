@@ -1,4 +1,5 @@
 export type DeliveryZone = "center" | "industrial" | "foquete" | "custom";
+export type OrderPlatform = "own" | "ifood" | "99food";
 export type LedgerType =
   | "delivery_fee"
   | "elevation_surcharge"
@@ -28,6 +29,9 @@ export interface ParsedOrder {
   paymentMethod: string;
   items: ReceiptItem[];
   orderDateTime: string | null;
+  platform: OrderPlatform;
+  orderLocator: string;
+  zone: DeliveryZone | null;
 }
 
 export interface ParsedBankReceipt {
@@ -71,6 +75,8 @@ export interface DeliveryRow {
   order_total_cents: number | null;
   customer_payment_status: PaymentStatus;
   customer_payment_method: string;
+  platform?: OrderPlatform;
+  order_locator?: string;
   zone: DeliveryZone;
   base_fee_cents: number;
   elevated: boolean;
@@ -99,10 +105,29 @@ export interface DeliveryPricing {
 
 export const defaultDeliveryPricing: DeliveryPricing = {
   center: 750,
-  industrial: 750,
+  industrial: 1200,
   foquete: 1600,
   elevationSurcharge: 600,
 };
+
+export function platformConfirmationUrl(
+  platform: OrderPlatform,
+  locator: string,
+  customUrl?: string,
+): string | null {
+  const cleanLocator = locator.replace(/\s+/g, "").trim();
+  if (platform === "ifood") {
+    return cleanLocator
+      ? `https://confirmacao-entrega-propria.ifood.com.br/${encodeURIComponent(cleanLocator)}`
+      : "https://confirmacao-entrega-propria.ifood.com.br/";
+  }
+  if (platform === "99food") {
+    const trimmedCustom = customUrl?.trim();
+    if (trimmedCustom) return trimmedCustom;
+    return "https://food.99app.com/";
+  }
+  return null;
+}
 
 export function deliveryFeeCents(
   zone: DeliveryZone,
@@ -177,37 +202,108 @@ export function parseMoneyCents(value: string): number | null {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
+export function detectDeliveryZone(text: string): DeliveryZone | null {
+  const normalized = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (/\bvila\s+[il1]ndustrial\b|\bv\.?\s*[il1]ndustrial\b/.test(normalized)) {
+    return "industrial";
+  }
+  if (/\bfoguete\b|\bfoquete\b/.test(normalized)) {
+    return "foquete";
+  }
+  if (/\bcentro\b|\bpraia\s+grande\b|\bpraia\s+dos\s+anjos\b|\bprainha\b/.test(normalized)) {
+    return "center";
+  }
+  return null;
+}
+
+function formatGoogleMapsAddress(addressLines: string[]): string {
+  const cleaned: string[] = [];
+  for (const rawLine of addressLines) {
+    const line = rawLine
+      .replace(/\s*(?:refer[eê]ncia|ref\.?)\s*[:\-].*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!line) continue;
+    if (/^\d+[a-zA-Z]?$/.test(line) && cleaned.length > 0) {
+      cleaned[cleaned.length - 1] = `${cleaned[cleaned.length - 1]}, ${line}`;
+      continue;
+    }
+    const normalizedSegments = line
+      .split(/\s+[-–—]\s+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    cleaned.push(...normalizedSegments);
+  }
+  return cleaned.join(" - ");
+}
+
 export function parseOrderReceipt(text: string): ParsedOrder {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const phoneMatch = text.match(/(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?9?\d{4}[-.\s]?\d{4}/);
   const customerMatch = text.match(/(?:cliente|nome)\s*[:\-]\s*([^\n\r]+)/i);
   const referenceMatch = text.match(/(?:refer[eê]ncia|ref\.?)\s*[:\-]\s*([^\n\r]+)/i);
-  const addressIndex = lines.findIndex((line) => /endere[cç]o(?:\s+para\s+entrega)?\s*[:\-]?/i.test(line));
+  const addressIndex = lines.findIndex((line) => /endere[cçg][oa](?:\s+para\s+entrega)?\s*[:\-]?/i.test(line));
   const addressLines: string[] = [];
   if (addressIndex >= 0) {
-    const firstLine = lines[addressIndex].replace(/^.*?endere[cç]o(?:\s+para\s+entrega)?\s*[:\-]?\s*/i, "").trim();
-    if (firstLine) addressLines.push(firstLine);
+    const firstLine = lines[addressIndex].replace(/^.*?endere[cçg][oa](?:\s+para\s+entrega)?\s*[:\-]?\s*/i, "").trim();
+    if (firstLine && !/^(?:refer[eê]ncia|ref\.?)\s*[:\-]/i.test(firstLine)) {
+      addressLines.push(firstLine);
+    }
     for (const line of lines.slice(addressIndex + 1)) {
-      if (/^(?:previs[aã]o|itens?\s+do\s+pedido|subtotal|taxa|total|formas?\s+de\s+pagamento|cliente|telefone|pedido\s*(?:n|no|nº|#))/i.test(line)) break;
-      if (/^(?:refer[eê]ncia|ref\.?)\s*[:\-]/i.test(line)) continue;
+      if (/^(?:previs[aã]o|entrega\s+pr[oó]pria|itens?\s+do\s+pedido|subtotal|taxa|total|formas?\s+de\s+pagamento|cliente|telefone|observa[cç][oõ]es|pedido\s*(?:n|no|nº|#))/i.test(line)) break;
+      if (/^(?:refer[eê]ncia|ref\.?|ponto\s+de\s+ref(?:er[eê]ncia)?|complemento|comp\.?)\s*[:\-]/i.test(line)) continue;
       addressLines.push(line);
     }
   }
-  const amounts = [...text.matchAll(/R\$\s*([\d.]+,\d{2})/gi)]
+  const address = formatGoogleMapsAddress(addressLines);
+
+  const totalLineMatch = text.match(/^(?!.*subtotal).*?\btotal\b[^\n\r]*?(?:R\$|RS|R5)\s*([\d.]+,\d{2})/im);
+  const amounts = [...text.matchAll(/(?:R\$|RS|R5)\s*([\d.]+,\d{2})/gi)]
     .map((match) => parseBrazilianMoney(match[1]))
     .filter((amount): amount is number => amount !== null);
-  const paymentMethod = /\bpix\b/i.test(text)
-    ? "PIX"
-    : /\bdinheiro\b/i.test(text)
-      ? "Dinheiro"
-      : /\b(cart[aã]o|cr[eé]dito|d[eé]bito)\b/i.test(text)
-        ? "Cartão"
-        : "";
+  const totalCents = totalLineMatch
+    ? parseBrazilianMoney(totalLineMatch[1])
+    : (amounts.length ? amounts[amounts.length - 1] : null);
+
+  const platform: OrderPlatform = /\b99\s*food\b|\b99f00d\b|\bpedido\s+99\b/i.test(text)
+    ? "99food"
+    : /\bifood\b|\bi[fF]00d\b/i.test(text)
+      ? "ifood"
+      : "own";
+
+  const locatorMatch = text.match(/localizador(?:\s+do\s+pedido)?\s*[:#\-]?\s*([A-Z0-9]{4,12})/i);
+  const shortIdMatch = text.match(/\bID\s*[:#\-]?\s*(\d[\d\s\r\n]{4,10}\d)(?!\d)/i);
+  const orderLocator = locatorMatch?.[1]?.trim()
+    ?? (shortIdMatch ? shortIdMatch[1].replace(/\s+/g, "") : "");
+
+  const paymentSectionIndex = lines.findIndex((line) => /formas?\s+de\s+pagamento/i.test(line));
+  const paymentText = paymentSectionIndex >= 0 ? lines.slice(paymentSectionIndex).join("\n") : text;
+  const paymentMethod = /\bcart[aã]o\s+de\s+cr[eé]dito\b|\bcr[eé]dito\b/i.test(paymentText)
+    ? "Cartão de crédito"
+    : /\bcart[aã]o\s+de\s+d[eé]bito\b|\bd[eé]bito\b/i.test(paymentText)
+      ? "Cartão de débito"
+      : /\bpix\b/i.test(paymentText)
+        ? "PIX"
+        : /\bdinheiro\b/i.test(paymentText)
+          ? "Dinheiro"
+          : /\b99\s*food\b/i.test(paymentText)
+            ? "99Food"
+            : /\bifood\b/i.test(paymentText)
+              ? "iFood"
+              : /\bcart[aã]o\b/i.test(paymentText)
+                ? "Cartão"
+                : /\bvoucher\b|\bvale\b/i.test(paymentText)
+                  ? "Voucher"
+                  : "";
+
   const paymentStatus: PaymentStatus = /\b(pago|aprovado|recebido|quitado)\b/i.test(text)
     ? "paid"
     : /\b(aguardando|pendente)\b/i.test(text)
       ? "pending"
-      : /\b(n[aã]o\s+pago|a\s+pagar|devido)\b/i.test(text)
+      : /\b(n[aã]o\s+pago|a\s+pagar|devido|troco\s+para)\b/i.test(text)
         ? "unpaid"
         : "unknown";
   const orderDateMatch = text.match(/\b(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})\b/);
@@ -221,9 +317,9 @@ export function parseOrderReceipt(text: string): ParsedOrder {
   return {
     customerName: customerMatch?.[1]?.trim() ?? "",
     phone: phoneMatch?.[0]?.trim() ?? "",
-    address: addressLines.join(", "),
+    address,
     reference: referenceMatch?.[1]?.trim() ?? "",
-    totalCents: amounts.length ? amounts[amounts.length - 1] : null,
+    totalCents,
     paymentStatus,
     paymentMethod,
     items: itemLines.flatMap((line) => {
@@ -233,6 +329,9 @@ export function parseOrderReceipt(text: string): ParsedOrder {
     orderDateTime: orderDateMatch
       ? `${orderDateMatch[3]}-${orderDateMatch[2]}-${orderDateMatch[1]}T${orderDateMatch[4]}:${orderDateMatch[5]}`
       : null,
+    platform,
+    orderLocator,
+    zone: detectDeliveryZone(`${address}\n${text}`),
   };
 }
 
@@ -271,10 +370,10 @@ function parseBrazilianMoney(value: string): number | null {
 }
 
 function parseReceiptItem(line: string): ReceiptItem | null {
-  const match = /^(\d{1,2})\s*[xX]?\s+(.+?)(?:\s+R\$\s*[\d.,]+)?$/i.exec(line);
+  const match = /^(\d{1,2})\s*[xX]?\s+(.+?)(?:\s+(?:R\$|RS|R5)\s*[\d.,]+)?$/i.exec(line);
   if (!match) return null;
   const name = match[2].trim();
-  if (name.length < 3 || /^(itens?|subtotal|total|taxa|entrega|quantidade|pedido|cliente|telefone|endere[cç]o)\b/i.test(name)) {
+  if (name.length < 3 || /^(itens?|subtotal|total|taxa|entrega|quantidade|pedido|cliente|telefone|endere[cç]o|pedidos\s+na\s+loja)\b/i.test(name)) {
     return null;
   }
   const category: ReceiptItem["category"] = /\b(sobremesa|doce|pudim|bolo|sorvete|brigadeiro)\b/i.test(name)

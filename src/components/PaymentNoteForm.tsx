@@ -229,13 +229,23 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
     <section className="panel payment-panel">
       <div className="panel-heading"><div><span className="eyebrow">COMPROVANTE BANCÁRIO</span><h2>Registrar pagamento</h2><p>Pagamento para {driver.display_name}. Envie o comprovante original do banco; o OCR roda no dispositivo.</p></div><span className="panel-icon"><ScanLine size={19} /></span></div>
       <form onSubmit={submit} className="form-stack">
-        <label className="upload-zone">
+        <div className="upload-zone">
           <span className="upload-icon">{scanning ? <LoaderCircle className="spin" size={23} /> : file ? <FileImage size={23} /> : <Camera size={23} />}</span>
           <strong>{scanning ? "Lendo comprovante..." : file ? file.name : "Enviar ou fotografar comprovante"}</strong>
           <small>{scanning ? `OCR local ${progress === null ? "" : `${Math.round(progress * 100)}%`}` : "JPG, PNG ou WebP · até 10 MB"}</small>
-          {!scanning && <span className="upload-action"><Upload size={15} /> Escolher imagem</span>}
-          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={chooseFile} disabled={scanning || saving} />
-        </label>
+          {!scanning && (
+            <div className="upload-actions">
+              <label className="upload-choice-button">
+                <Upload size={15} /> Escolher do dispositivo
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} disabled={scanning || saving} />
+              </label>
+              <label className="upload-choice-button">
+                <Camera size={15} /> Tirar foto
+                <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={chooseFile} disabled={scanning || saving} />
+              </label>
+            </div>
+          )}
+        </div>
 
         {preview && <div className="proof-preview"><img src={preview} alt="Prévia do comprovante bancário anexado" /><span><CheckCircle2 size={15} /> Imagem anexada ao histórico após salvar</span></div>}
         {file && <div className="form-grid">
