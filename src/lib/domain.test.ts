@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   deliveryFeeCents,
+  deliveryPricingFromRates,
   ledgerEffectCents,
   parseMoneyCents,
   parseBankReceipt,
@@ -31,7 +32,27 @@ describe("regras financeiras", () => {
     expect(shiftHours("17:00", "00:00")).toBe(7);
     expect(shiftHours("22:30", "02:00")).toBe(3.5);
     expect(shiftWageCents(7)).toBe(7000);
+    expect(shiftWageCents(7, 1250)).toBe(8750);
     expect(() => shiftHours("08:00", "08:00")).toThrow();
+  });
+
+  it("aplica taxas individuais por entregador mantendo o padrão quando ausente", () => {
+    const custom = deliveryPricingFromRates({
+      driver_id: "driver-1",
+      center_fee_cents: 900,
+      industrial_fee_cents: 1400,
+      foquete_fee_cents: 1800,
+      elevation_surcharge_cents: 700,
+      shift_hourly_cents: 1200,
+    });
+    expect(deliveryFeeCents("center", false, 0, custom)).toBe(900);
+    expect(deliveryFeeCents("industrial", true, 0, custom)).toBe(2100);
+    expect(deliveryPricingFromRates(null)).toEqual({
+      center: 750,
+      industrial: 1200,
+      foquete: 1600,
+      elevationSurcharge: 600,
+    });
   });
 
   it("não abate pagamentos do cliente do saldo do entregador", () => {

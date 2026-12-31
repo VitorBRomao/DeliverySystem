@@ -1,19 +1,21 @@
+import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Bike, Download, ExternalLink,
-  FileText, LogOut, Printer, Store, UserRound, Wallet,
+  ArrowLeft, ArrowUpRight, Bike, Check, Download, ExternalLink,
+  FileText, LogOut, Printer, RotateCcw, SlidersHorizontal, Store, UserRound, Wallet,
 } from "lucide-react";
 import { AuthGate } from "./AuthGate";
 import { PaymentNoteForm } from "./PaymentNoteForm";
 import { RichText } from "./RichText";
 import {
-  formatMoney, ledgerEffectCents, payableBalanceCents,
+  DEFAULT_SHIFT_HOURLY_CENTS, defaultDeliveryPricing,
+  formatMoney, ledgerEffectCents, parseMoneyCents, payableBalanceCents,
 } from "../lib/domain";
-import type { DeliveryRow, DriverProfile, LedgerEntry, LedgerType, PaymentStatus } from "../lib/domain";
+import type { DeliveryRow, DriverProfile, DriverRates, LedgerEntry, LedgerType, PaymentStatus } from "../lib/domain";
 import { publicReceiptUrl, requireSupabase } from "../lib/supabase";
 import { reversePaymentEntry } from "../lib/ledger";
 
-type ChefTab = "overview" | "payment";
+type ChefTab = "overview" | "payment" | "rates";
 
 function labelForEntry(type: LedgerType) {
   const labels: Record<LedgerType, string> = {
@@ -111,6 +113,7 @@ function ChefDashboard({
   const [selectedId, setSelectedId] = useState("");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryRow[]>([]);
+  const [driverRates, setDriverRates] = useState<DriverRates | null>(null);
   const [tab, setTab] = useState<ChefTab>("overview");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -152,19 +155,22 @@ function ChefDashboard({
     if (!driverId) {
       setEntries([]);
       setDeliveries([]);
+      setDriverRates(null);
       return;
     }
     setLoadingDetails(true);
     setError("");
     try {
-      const [entryResult, deliveryResult] = await Promise.all([
+      const [entryResult, deliveryResult, ratesResult] = await Promise.all([
         db.from("ledger_entries").select("*").eq("driver_id", driverId).order("effective_at", { ascending: false }),
         db.from("deliveries").select("*").eq("driver_id", driverId).order("order_date", { ascending: false }),
+        db.from("driver_rates").select("*").eq("driver_id", driverId).maybeSingle(),
       ]);
-      const queryError = entryResult.error ?? deliveryResult.error;
+      const queryError = entryResult.error ?? deliveryResult.error ?? ratesResult.error;
       if (queryError) throw new Error(`Não foi possível carregar o histórico: ${queryError.message}`);
       setEntries((entryResult.data ?? []) as LedgerEntry[]);
       setDeliveries((deliveryResult.data ?? []) as DeliveryRow[]);
+      setDriverRates((ratesResult.data ?? null) as DriverRates | null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Não foi possível carregar o histórico.");
     } finally {
@@ -268,8 +274,8 @@ function ChefDashboard({
             <div><span className="stat-label"><Bike size={15} /> ENTREGAS NO PERÍODO</span><strong>{totals.deliveryCount}</strong></div>
           </div>
 
-          <nav className="tabs-nav chef-tabs" aria-label="Seções da gestão"><button className={tab === "overview" ? "tab-button active" : "tab-button"} onClick={() => setTab("overview")}><FileText size={17} /> Histórico</button><button className={tab === "payment" ? "tab-button active" : "tab-button"} onClick={() => setTab("payment")}><Wallet size={17} /> Registrar pagamento</button></nav>
-          {tab === "payment" ? <PaymentNoteForm key={selectedDriver.id} driver={selectedDriver} mode="chef" balanceCents={balance} onSaved={() => loadSelected(selectedId)} /> : <section className="panel chef-history">
+          <nav className="tabs-nav chef-tabs" aria-label="Seções da gestão"><button className={tab === "overview" ? "tab-button active" : "tab-button"} onClick={() => setTab("overview")}><FileText size={17} /> Histórico</button><button className={tab === "payment" ? "tab-button active" : "tab-button"} onClick={() => setTab("payment")}><Wallet size={17} /> Registrar pagamento</button><button className={tab === "rates" ? "tab-button active" : "tab-button"} onClick={() => setTab("rates")}><SlidersHorizontal size={17} /> Valores</button></nav>
+          {tab === "payment" ? <PaymentNoteForm key={selectedDriver.id} driver={selectedDriver} mode="chef" balanceCents={balance} onSaved={() => loadSelected(selectedId)} /> : tab === "rates" ? <DriverRatesForm key={selectedDriver.id} driver={selectedDriver} currentRates={driverRates} onSaved={() => loadSelected(selectedId)} /> : <section className="panel chef-history">
             <div className="panel-heading"><div><span className="eyebrow">CONTA DO ENTREGADOR</span><h2>Histórico completo</h2><p>Pedidos, turnos e movimentações financeiras.</p></div><span className="panel-icon"><FileText size={19} /></span></div>
             <div className="filter-row date-filters"><label>De<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label><label>Até<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label><label>Tipo<select value={entryTypeFilter} onChange={(event) => setEntryTypeFilter(event.target.value as LedgerType | "all")}><option value="all">Todos</option><option value="delivery_fee">Fretes</option><option value="elevation_surcharge">Elevação</option><option value="shift_wage">Diárias</option><option value="payment_to_driver">Pagamentos</option><option value="advance">Adiantamentos</option><option value="product_consumption">Consumo</option><option value="adjustment_credit">Ajustes positivos</option><option value="adjustment_debit">Ajustes negativos</option><option value="customer_payment">Pagamentos de clientes</option></select></label><label>Status do pedido<select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value as PaymentStatus | "all")}><option value="all">Todos</option><option value="paid">Pago</option><option value="unpaid">A receber</option><option value="pending">Pendente</option><option value="unknown">Não identificado</option></select></label><span className="filter-count">{filteredEntries.length} lançamentos · {filteredDeliveries.length} pedidos</span></div>
             {loadingDetails ? <div className="inline-loading"><span className="spinner" /> Atualizando histórico...</div> : <>
@@ -286,5 +292,117 @@ function ChefDashboard({
       </div>
       <footer className="app-footer"><span>ROTA CERTA <span className="sun-mark">✳</span> VISÃO CLARA DA OPERAÇÃO</span><a href={window.location.pathname}>Voltar à página inicial</a></footer>
     </main>
+  );
+}
+
+function centsToInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
+function DriverRatesForm({
+  driver,
+  currentRates,
+  onSaved,
+}: {
+  driver: DriverProfile;
+  currentRates: DriverRates | null;
+  onSaved: () => Promise<void>;
+}) {
+  const [centerFee, setCenterFee] = useState(centsToInput(currentRates?.center_fee_cents ?? defaultDeliveryPricing.center));
+  const [industrialFee, setIndustrialFee] = useState(centsToInput(currentRates?.industrial_fee_cents ?? defaultDeliveryPricing.industrial));
+  const [foqueteFee, setFoqueteFee] = useState(centsToInput(currentRates?.foquete_fee_cents ?? defaultDeliveryPricing.foquete));
+  const [elevationFee, setElevationFee] = useState(centsToInput(currentRates?.elevation_surcharge_cents ?? defaultDeliveryPricing.elevationSurcharge));
+  const [hourlyWage, setHourlyWage] = useState(centsToInput(currentRates?.shift_hourly_cents ?? DEFAULT_SHIFT_HOURLY_CENTS));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    setCenterFee(centsToInput(currentRates?.center_fee_cents ?? defaultDeliveryPricing.center));
+    setIndustrialFee(centsToInput(currentRates?.industrial_fee_cents ?? defaultDeliveryPricing.industrial));
+    setFoqueteFee(centsToInput(currentRates?.foquete_fee_cents ?? defaultDeliveryPricing.foquete));
+    setElevationFee(centsToInput(currentRates?.elevation_surcharge_cents ?? defaultDeliveryPricing.elevationSurcharge));
+    setHourlyWage(centsToInput(currentRates?.shift_hourly_cents ?? DEFAULT_SHIFT_HOURLY_CENTS));
+  }, [currentRates]);
+
+  function restoreDefaults() {
+    setCenterFee(centsToInput(defaultDeliveryPricing.center));
+    setIndustrialFee(centsToInput(defaultDeliveryPricing.industrial));
+    setFoqueteFee(centsToInput(defaultDeliveryPricing.foquete));
+    setElevationFee(centsToInput(defaultDeliveryPricing.elevationSurcharge));
+    setHourlyWage(centsToInput(DEFAULT_SHIFT_HOURLY_CENTS));
+    setError("");
+    setMessage("Valores padrão preenchidos. Clique em salvar para aplicar ao entregador.");
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    const centerCents = parseMoneyCents(centerFee);
+    const industrialCents = parseMoneyCents(industrialFee);
+    const foqueteCents = parseMoneyCents(foqueteFee);
+    const elevationCents = parseMoneyCents(elevationFee);
+    const shiftHourlyCents = parseMoneyCents(hourlyWage);
+    if (!centerCents || !industrialCents || !foqueteCents || !elevationCents || !shiftHourlyCents) {
+      setError("Informe valores válidos maiores que zero para todas as regiões e para a hora do turno.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const db = requireSupabase();
+      const { error: upsertError } = await db.from("driver_rates").upsert(
+        {
+          driver_id: driver.id,
+          center_fee_cents: centerCents,
+          industrial_fee_cents: industrialCents,
+          foquete_fee_cents: foqueteCents,
+          elevation_surcharge_cents: elevationCents,
+          shift_hourly_cents: shiftHourlyCents,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "driver_id" },
+      );
+      if (upsertError) throw new Error(`Não foi possível salvar os valores: ${upsertError.message}`);
+      await onSaved();
+      setMessage(`Valores de ${driver.display_name} atualizados com sucesso.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Não foi possível salvar os valores.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <div>
+          <span className="eyebrow">VALORES INDIVIDUAIS</span>
+          <h2>Taxas e diária de {driver.display_name}</h2>
+          <p>Ajuste os valores padrão de frete por região e o valor por hora do turno apenas para este entregador.</p>
+        </div>
+        <span className="panel-icon"><SlidersHorizontal size={19} /></span>
+      </div>
+      <form className="form-stack" onSubmit={submit}>
+        <div className="form-section-title"><span>01</span><div><strong>Fretes por região</strong><small>Valores aplicados às próximas entregas registradas por {driver.display_name}.</small></div></div>
+        <div className="form-grid">
+          <label>Próximo ao centro (R$)<input value={centerFee} onChange={(event) => setCenterFee(event.target.value)} inputMode="decimal" required placeholder="7,50" /></label>
+          <label>Vila Industrial (R$)<input value={industrialFee} onChange={(event) => setIndustrialFee(event.target.value)} inputMode="decimal" required placeholder="12,00" /></label>
+          <label>Foguete (R$)<input value={foqueteFee} onChange={(event) => setFoqueteFee(event.target.value)} inputMode="decimal" required placeholder="16,00" /></label>
+          <label>Adicional de alta elevação (R$)<input value={elevationFee} onChange={(event) => setElevationFee(event.target.value)} inputMode="decimal" required placeholder="6,00" /></label>
+        </div>
+        <div className="form-section-title"><span>02</span><div><strong>Turno</strong><small>Valor pago por hora trabalhada (padrão: {formatMoney(DEFAULT_SHIFT_HOURLY_CENTS)}/h).</small></div></div>
+        <div className="form-grid">
+          <label>Valor por hora do turno (R$)<input value={hourlyWage} onChange={(event) => setHourlyWage(event.target.value)} inputMode="decimal" required placeholder="10,00" /></label>
+        </div>
+        {message && <div className="notice success-notice"><Check size={17} /> {message}</div>}
+        {error && <div role="alert" className="notice error-notice">{error}</div>}
+        <div className="delivery-actions">
+          <button type="button" className="secondary-button small-button" onClick={restoreDefaults} disabled={saving}><RotateCcw size={14} /> Restaurar padrões</button>
+          <button type="submit" className="primary-button" disabled={saving}>{saving ? "Salvando..." : "Salvar valores do entregador"} <ArrowUpRight size={17} /></button>
+        </div>
+      </form>
+    </section>
   );
 }

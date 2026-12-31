@@ -103,12 +103,36 @@ export interface DeliveryPricing {
   elevationSurcharge: number;
 }
 
+export interface DriverRates {
+  driver_id: string;
+  center_fee_cents: number;
+  industrial_fee_cents: number;
+  foquete_fee_cents: number;
+  elevation_surcharge_cents: number;
+  shift_hourly_cents: number;
+  updated_at?: string;
+}
+
+export const DEFAULT_SHIFT_HOURLY_CENTS = 1000;
+
 export const defaultDeliveryPricing: DeliveryPricing = {
   center: 750,
   industrial: 1200,
   foquete: 1600,
   elevationSurcharge: 600,
 };
+
+export function deliveryPricingFromRates(
+  rates?: Partial<DriverRates> | null,
+  fallback: DeliveryPricing = defaultDeliveryPricing,
+): DeliveryPricing {
+  return {
+    center: rates?.center_fee_cents ?? fallback.center,
+    industrial: rates?.industrial_fee_cents ?? fallback.industrial,
+    foquete: rates?.foquete_fee_cents ?? fallback.foquete,
+    elevationSurcharge: rates?.elevation_surcharge_cents ?? fallback.elevationSurcharge,
+  };
+}
 
 export function platformConfirmationUrl(
   platform: OrderPlatform,
@@ -162,11 +186,14 @@ function parseClock(value: string): number {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
-export function shiftWageCents(hours: number): number {
+export function shiftWageCents(hours: number, hourlyCents = DEFAULT_SHIFT_HOURLY_CENTS): number {
   if (!Number.isFinite(hours) || hours <= 0) {
     throw new Error("A duração do turno deve ser maior que zero.");
   }
-  return Math.round(hours * 1000);
+  if (!Number.isInteger(hourlyCents) || hourlyCents <= 0) {
+    throw new Error("Informe um valor por hora maior que zero.");
+  }
+  return Math.round(hours * hourlyCents);
 }
 
 export function ledgerEffectCents(entry: Pick<LedgerEntry, "entry_type" | "amount_cents">): number {

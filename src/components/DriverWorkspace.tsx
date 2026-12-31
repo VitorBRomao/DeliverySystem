@@ -8,8 +8,8 @@ import {
 import { AuthGate } from "./AuthGate";
 import { RichText } from "./RichText";
 import { PaymentNoteForm } from "./PaymentNoteForm";
-import { deliveryFeeCents, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, platformConfirmationUrl, shiftHours, shiftWageCents } from "../lib/domain";
-import type { DeliveryPricing, DeliveryRow, DriverProfile, LedgerEntry, LedgerType, OrderPlatform, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
+import { DEFAULT_SHIFT_HOURLY_CENTS, deliveryFeeCents, deliveryPricingFromRates, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, platformConfirmationUrl, shiftHours, shiftWageCents } from "../lib/domain";
+import type { DeliveryPricing, DeliveryRow, DriverProfile, DriverRates, LedgerEntry, LedgerType, OrderPlatform, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
 import { recognizeImage } from "../lib/ocr";
 import { reversePaymentEntry } from "../lib/ledger";
 import { publicReceiptUrl, requireSupabase } from "../lib/supabase";
@@ -259,8 +259,11 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
     Promise.all([
       db.from("delivery_pricing").select("zone, fee_cents"),
       db.from("delivery_settings").select("elevation_surcharge_cents").eq("singleton", true).maybeSingle(),
-    ]).then(([zonesResult, settingsResult]) => {
-      if (zonesResult.error || settingsResult.error) throw new Error(`Não foi possível carregar as taxas configuradas: ${(zonesResult.error ?? settingsResult.error)?.message}`);
+      db.from("driver_rates").select("*").eq("driver_id", profile.id).maybeSingle(),
+    ]).then(([zonesResult, settingsResult, ratesResult]) => {
+      if (zonesResult.error || settingsResult.error || ratesResult.error) {
+        throw new Error(`Não foi possível carregar as taxas configuradas: ${(zonesResult.error ?? settingsResult.error ?? ratesResult.error)?.message}`);
+      }
       const rates = new Map((zonesResult.data ?? []).map((row) => [row.zone, row.fee_cents]));
       const surcharge = settingsResult.data?.elevation_surcharge_cents;
       const center = rates.get("center");
@@ -269,17 +272,18 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
       if (![center, industrial, foquete, surcharge].every((value) => Number.isInteger(value) && Number(value) > 0)) {
         throw new Error("As taxas iniciais estão incompletas no Supabase.");
       }
-      if (active) setPricing({
+      const globalPricing: DeliveryPricing = {
         center: Number(center),
         industrial: Number(industrial),
         foquete: Number(foquete),
         elevationSurcharge: Number(surcharge),
-      });
+      };
+      if (active) setPricing(deliveryPricingFromRates(ratesResult.data as DriverRates | null, globalPricing));
     }).catch((caught: unknown) => {
       if (active) setPricingError(caught instanceof Error ? caught.message : "Não foi possível carregar as taxas.");
     });
     return () => { active = false; };
-  }, [db]);
+  }, [db, profile.id]);
 
   useEffect(() => () => {
     if (preview.startsWith("blob:")) URL.revokeObjectURL(preview);
@@ -508,9 +512,25 @@ function ShiftForm({ profile, shifts, onSaved }: { profile: DriverProfile; shift
   const [date, setDate] = useState(localToday());
   const [start, setStart] = useState("17:00");
   const [end, setEnd] = useState("00:00");
+  const [hourlyCents, setHourlyCents] = useState(DEFAULT_SHIFT_HOURLY_CENTS);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const db = requireSupabase();
+
+  useEffect(() => {
+    let active = true;
+    db.from("driver_rates")
+      .select("shift_hourly_cents")
+      .eq("driver_id", profile.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (active && data?.shift_hourly_cents) {
+          setHourlyCents(Number(data.shift_hourly_cents));
+        }
+      });
+    return () => { active = false; };
+  }, [db, profile.id]);
 
   let hours = 0;
   try { hours = shiftHours(start, end); } catch { hours = 0; }
@@ -526,18 +546,18 @@ function ShiftForm({ profile, shifts, onSaved }: { profile: DriverProfile; shift
     setSaving(true);
     let saved = false;
     try {
-      const db = requireSupabase();
+      const wageCents = shiftWageCents(hours, hourlyCents);
       const { error: insertError } = await db.from("shifts").insert({
         driver_id: profile.id,
         shift_date: date,
         start_time: start,
         end_time: end,
         hours,
-        wage_cents: shiftWageCents(hours),
+        wage_cents: wageCents,
       });
       if (insertError) throw new Error(`Não foi possível registrar o turno: ${insertError.message}`);
       saved = true;
-      setMessage(`Turno registrado: ${hours.toFixed(2).replace(".", ",")} h · ${formatMoney(shiftWageCents(hours))}.`);
+      setMessage(`Turno registrado: ${hours.toFixed(2).replace(".", ",")} h · ${formatMoney(wageCents)}.`);
       try {
         await onSaved();
       } catch {
@@ -551,9 +571,9 @@ function ShiftForm({ profile, shifts, onSaved }: { profile: DriverProfile; shift
     }
   }
 
-  return <section className="panel"><div className="panel-heading"><div><span className="eyebrow">HORAS TRABALHADAS</span><h2>Registrar turno</h2><p>O padrão é 17h–0h, totalizando R$ 70,00.</p></div><span className="panel-icon"><Clock3 size={19} /></span></div>
+  return <section className="panel"><div className="panel-heading"><div><span className="eyebrow">HORAS TRABALHADAS</span><h2>Registrar turno</h2><p>O padrão é 17h–0h ({formatMoney(hourlyCents)}/h), totalizando {formatMoney(shiftWageCents(7, hourlyCents))}.</p></div><span className="panel-icon"><Clock3 size={19} /></span></div>
     <form className="form-stack" onSubmit={submit}><div className="form-grid"><label>Data do turno<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label><label>Entrada<input type="time" value={start} onChange={(event) => setStart(event.target.value)} required /></label><label>Saída<input type="time" value={end} onChange={(event) => setEnd(event.target.value)} required /></label></div>
-      <div className="fee-preview"><span>{hours ? `${hours.toFixed(2).replace(".", ",")} horas registradas` : "Horário inválido"}</span><strong>{hours ? formatMoney(shiftWageCents(hours)) : "—"}</strong></div>
+      <div className="fee-preview"><span>{hours ? `${hours.toFixed(2).replace(".", ",")} horas registradas` : "Horário inválido"}</span><strong>{hours ? formatMoney(shiftWageCents(hours, hourlyCents)) : "—"}</strong></div>
       {message && <div className="notice success-notice"><Check size={17} /> {message}</div>}{error && <div role="alert" className="notice error-notice">{error}</div>}
       <button className="primary-button" disabled={saving}>{saving ? "Salvando..." : "Registrar turno"} <ArrowUpRight size={17} /></button>
     </form>
