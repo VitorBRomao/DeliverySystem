@@ -11,7 +11,7 @@ import { RichText } from "./RichText";
 import { PaymentNoteForm } from "./PaymentNoteForm";
 import { DEFAULT_SHIFT_HOURLY_CENTS, deliveryFeeCents, deliveryPricingFromRates, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, platformConfirmationUrl, shiftHours, shiftWageCents } from "../lib/domain";
 import type { DeliveryPricing, DeliveryRow, DriverProfile, DriverRates, LedgerEntry, LedgerType, OrderPlatform, ParsedOrder, ReceiptItem, ShiftRow } from "../lib/domain";
-import { recognizeImage } from "../lib/ocr";
+import { isPdfFile, isSupportedReceiptFile, recognizeDocument } from "../lib/ocr";
 import { reversePaymentEntry } from "../lib/ledger";
 import { publicReceiptUrl, requireSupabase } from "../lib/supabase";
 
@@ -322,21 +322,23 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
   async function processFile(selected: File): Promise<boolean> {
     setError("");
     setMessage("");
-    if (!selected.type.startsWith("image/")) {
-      setError("Selecione uma imagem de pedido válida (JPG, PNG ou WebP).");
+    if (!isSupportedReceiptFile(selected)) {
+      setError("Selecione uma imagem (JPG, PNG, WebP) ou um arquivo PDF.");
       return false;
     }
+    const pdf = isPdfFile(selected);
     setFile(selected);
-    setPreview(URL.createObjectURL(selected));
+    setPreview(pdf ? "" : URL.createObjectURL(selected));
     setScanning(true);
     setScanProgress(0);
     try {
-      const text = await recognizeImage(selected, (progress) => setScanProgress(progress));
+      const { text, previewUrl } = await recognizeDocument(selected, (progress) => setScanProgress(progress));
+      if (previewUrl) setPreview(previewUrl);
       setOrderText(text);
       applyOrder(parseOrderReceipt(text));
       setMessage(text.trim() ? "Leitura concluída. Revise os campos destacados antes de registrar." : "Não foi possível reconhecer texto. Preencha os dados manualmente.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Não foi possível ler a imagem.");
+      setError(caught instanceof Error ? caught.message : "Não foi possível ler o arquivo.");
     } finally {
       setScanning(false);
       setScanProgress(null);

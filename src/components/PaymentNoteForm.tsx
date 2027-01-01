@@ -4,7 +4,7 @@ import { AlertTriangle, Camera, CheckCircle2, FileImage, LoaderCircle, ScanLine,
 import { CameraCaptureModal, isDesktopDevice } from "./CameraCaptureModal";
 import { parseBankReceipt, parseMoneyCents } from "../lib/domain";
 import type { DriverProfile, ParsedBankReceipt } from "../lib/domain";
-import { recognizeImage } from "../lib/ocr";
+import { isPdfFile, recognizeDocument } from "../lib/ocr";
 import { requireSupabase } from "../lib/supabase";
 
 interface PaymentNoteFormProps {
@@ -52,16 +52,17 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
   async function processFile(selected: File): Promise<boolean> {
     setError("");
     setMessage("");
-    if (!["image/jpeg", "image/png", "image/webp"].includes(selected.type)) {
-      setError("Use uma imagem JPG, PNG ou WebP. Converta imagens HEIC antes de enviar.");
+    const pdf = isPdfFile(selected);
+    if (!["image/jpeg", "image/png", "image/webp"].includes(selected.type) && !pdf) {
+      setError("Use uma imagem JPG, PNG, WebP ou um arquivo PDF. Converta imagens HEIC antes de enviar.");
       return false;
     }
     if (selected.size > 10 * 1024 * 1024) {
-      setError("A imagem deve ter no máximo 10 MB.");
+      setError("O arquivo deve ter no máximo 10 MB.");
       return false;
     }
     setFile(selected);
-    setPreview(URL.createObjectURL(selected));
+    setPreview(pdf ? "" : URL.createObjectURL(selected));
     setScanning(true);
     setProgress(0);
     setOcrText("");
@@ -73,13 +74,14 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
     setPayee("");
     setReference("");
     try {
-      const text = await recognizeImage(selected, (value) => setProgress(value));
+      const { text, previewUrl } = await recognizeDocument(selected, (value) => setProgress(value));
+      if (previewUrl) setPreview(previewUrl);
       setOcrText(text);
       const parsed = parseBankReceipt(text);
       applyParsedReceipt(parsed);
       setMessage(text.trim() ? "Leitura concluída. Confira e corrija os campos antes de registrar." : "Não foi possível reconhecer texto. Preencha os campos manualmente.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Não foi possível ler a imagem.");
+      setError(caught instanceof Error ? caught.message : "Não foi possível ler o arquivo.");
     } finally {
       setScanning(false);
       setProgress(null);
@@ -168,10 +170,12 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
         if (similar?.length && !window.confirm("Já existe um pagamento do mesmo valor neste dia sem identificador bancário. Deseja registrar mesmo assim?")) return;
       }
 
-      const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const pdf = isPdfFile(file);
+      const extension = pdf ? "pdf" : file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const contentType = pdf ? "application/pdf" : file.type;
       const path = `${driver.id}/${crypto.randomUUID()}.${extension}`;
       const { error: uploadError } = await db.storage.from("payment-proofs").upload(path, file, {
-        contentType: file.type,
+        contentType,
         upsert: false,
       });
       if (uploadError) throw new Error(`Não foi possível guardar a imagem do comprovante: ${uploadError.message}`);
@@ -238,7 +242,7 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
         <div className="upload-zone">
           <span className="upload-icon">{scanning ? <LoaderCircle className="spin" size={23} /> : file ? <FileImage size={23} /> : <Camera size={23} />}</span>
           <strong>{scanning ? "Lendo comprovante..." : file ? file.name : "Enviar ou fotografar comprovante"}</strong>
-          <small>{scanning ? `OCR local ${progress === null ? "" : `${Math.round(progress * 100)}%`}` : "JPG, PNG ou WebP · até 10 MB"}</small>
+          <small>{scanning ? `OCR local ${progress === null ? "" : `${Math.round(progress * 100)}%`}` : "JPG, PNG, WebP ou PDF · até 10 MB"}</small>
           {!scanning && (
             <div className="upload-actions">
               <label className="upload-choice-button">

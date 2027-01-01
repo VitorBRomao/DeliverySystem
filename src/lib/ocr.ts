@@ -1,6 +1,14 @@
 import { createWorker, PSM } from "tesseract.js";
 
-async function preprocessReceiptImage(image: File): Promise<Blob | File> {
+export function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+}
+
+export function isSupportedReceiptFile(file: File): boolean {
+  return file.type.startsWith("image/") || isPdfFile(file);
+}
+
+async function preprocessReceiptImage(image: File | Blob): Promise<Blob | File> {
   if (typeof document === "undefined" || typeof createImageBitmap !== "function") {
     return image;
   }
@@ -84,10 +92,10 @@ async function preprocessReceiptImage(image: File): Promise<Blob | File> {
 }
 
 export async function recognizeImage(
-  image: File,
+  image: File | Blob,
   onProgress?: (progress: number) => void,
 ): Promise<string> {
-  if (!image.type.startsWith("image/")) {
+  if (image instanceof File && !image.type.startsWith("image/")) {
     throw new Error("Selecione uma imagem válida.");
   }
   const processed = await preprocessReceiptImage(image);
@@ -109,6 +117,77 @@ export async function recognizeImage(
   } finally {
     await worker.terminate();
   }
+}
+
+export async function recognizeDocument(
+  file: File,
+  onProgress?: (progress: number) => void,
+): Promise<{ text: string; previewUrl: string | null }> {
+  if (!isPdfFile(file)) {
+    const text = await recognizeImage(file, onProgress);
+    return { text, previewUrl: null };
+  }
+
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+    "pdfjs-dist/build/pdf.worker.min.mjs",
+    import.meta.url,
+  ).toString();
+
+  const buffer = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer) }).promise;
+  const pageCount = Math.min(doc.numPages, 5);
+
+  const pageTexts: string[] = [];
+  let previewUrl: string | null = null;
+  let firstPageBlob: Blob | null = null;
+
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+    const page = await doc.getPage(pageNumber);
+    const content = await page.getTextContent();
+    let currentLine = "";
+    const lines: string[] = [];
+    for (const item of content.items) {
+      if (!("str" in item)) continue;
+      currentLine += item.str;
+      if (item.hasEOL) {
+        if (currentLine.trim()) lines.push(currentLine.trim());
+        currentLine = "";
+      } else if (item.str && !item.str.endsWith(" ")) {
+        currentLine += " ";
+      }
+    }
+    if (currentLine.trim()) lines.push(currentLine.trim());
+    if (lines.length) pageTexts.push(lines.join("\n"));
+
+    if (pageNumber === 1) {
+      const viewport = page.getViewport({ scale: 2 });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        previewUrl = canvas.toDataURL("image/png");
+        firstPageBlob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/png"),
+        );
+      }
+    }
+  }
+
+  const extractedText = pageTexts.join("\n\n").trim();
+  if (extractedText.replace(/\s+/g, "").length >= 20) {
+    onProgress?.(1);
+    return { text: extractedText, previewUrl };
+  }
+
+  if (firstPageBlob) {
+    const ocrText = await recognizeImage(firstPageBlob, onProgress);
+    return { text: ocrText, previewUrl };
+  }
+
+  return { text: extractedText, previewUrl };
 }
 
 export function previewImage(file: File): Promise<string> {
