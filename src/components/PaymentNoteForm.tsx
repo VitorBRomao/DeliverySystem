@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { AlertTriangle, Camera, CheckCircle2, FileImage, LoaderCircle, ScanLine, Upload } from "lucide-react";
+import { CameraCaptureModal, isDesktopDevice } from "./CameraCaptureModal";
 import { parseBankReceipt, parseMoneyCents } from "../lib/domain";
 import type { DriverProfile, ParsedBankReceipt } from "../lib/domain";
 import { recognizeImage } from "../lib/ocr";
@@ -42,25 +43,22 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   useEffect(() => () => {
     if (preview.startsWith("blob:")) URL.revokeObjectURL(preview);
   }, [preview]);
 
-  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
-    const selected = event.target.files?.[0];
-    if (!selected) return;
+  async function processFile(selected: File): Promise<boolean> {
     setError("");
     setMessage("");
     if (!["image/jpeg", "image/png", "image/webp"].includes(selected.type)) {
       setError("Use uma imagem JPG, PNG ou WebP. Converta imagens HEIC antes de enviar.");
-      event.target.value = "";
-      return;
+      return false;
     }
     if (selected.size > 10 * 1024 * 1024) {
       setError("A imagem deve ter no máximo 10 MB.");
-      event.target.value = "";
-      return;
+      return false;
     }
     setFile(selected);
     setPreview(URL.createObjectURL(selected));
@@ -86,6 +84,14 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
       setScanning(false);
       setProgress(null);
     }
+    return true;
+  }
+
+  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0];
+    if (!selected) return;
+    const ok = await processFile(selected);
+    if (!ok) event.target.value = "";
   }
 
   function applyParsedReceipt(parsed: ParsedBankReceipt) {
@@ -237,15 +243,22 @@ export function PaymentNoteForm({ driver, mode, balanceCents, onSaved }: Payment
             <div className="upload-actions">
               <label className="upload-choice-button">
                 <Upload size={15} /> Escolher do dispositivo
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} disabled={scanning || saving} />
+                <input type="file" onChange={chooseFile} disabled={scanning || saving} />
               </label>
-              <label className="upload-choice-button">
-                <Camera size={15} /> Tirar foto
-                <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={chooseFile} disabled={scanning || saving} />
-              </label>
+              {isDesktopDevice() ? (
+                <button type="button" className="upload-choice-button" onClick={() => setCameraOpen(true)} disabled={scanning || saving}>
+                  <Camera size={15} /> Tirar foto
+                </button>
+              ) : (
+                <label className="upload-choice-button">
+                  <Camera size={15} /> Tirar foto
+                  <input type="file" accept="image/*" capture="environment" onChange={chooseFile} disabled={scanning || saving} />
+                </label>
+              )}
             </div>
           )}
         </div>
+        <CameraCaptureModal open={cameraOpen} onClose={() => setCameraOpen(false)} onCapture={(captured) => void processFile(captured)} />
 
         {preview && <div className="proof-preview"><img src={preview} alt="Prévia do comprovante bancário anexado" /><span><CheckCircle2 size={15} /> Imagem anexada ao histórico após salvar</span></div>}
         {file && <div className="form-grid">

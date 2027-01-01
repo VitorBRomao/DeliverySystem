@@ -119,6 +119,7 @@ describe("regras financeiras", () => {
       "Localizador do pedido: 26483108",
     ].join("\n"));
     expect(order99.platform).toBe("99food");
+    expect(order99.phone).toBe("(21) 99911-0188");
     expect(order99.orderLocator).toBe("26483108");
     expect(order99.address).toBe("Rua José Francisco, 296 - Praia Grande - Arraial do Cabo");
     expect(order99.reference).toBe("Pousada trovão");
@@ -162,6 +163,7 @@ describe("regras financeiras", () => {
       "73785",
     ].join("\n"));
     expect(orderIfood.platform).toBe("ifood");
+    expect(orderIfood.phone).toBe("0800 711 8080");
     expect(orderIfood.orderLocator).toBe("67873785");
     expect(orderIfood.address).toBe("R. Pedro Isaac Bonfim, 40 - Praia Grande - Arraial do Cabo");
     expect(orderIfood.zone).toBe("center");

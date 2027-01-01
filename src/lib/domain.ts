@@ -267,9 +267,69 @@ function formatGoogleMapsAddress(addressLines: string[]): string {
   return cleaned.join(" - ");
 }
 
+function extractOrderPhone(text: string, platform: OrderPlatform): string {
+  const zero800Match = text.match(/\b0800[\s.-]*\d{3}[\s.-]*\d{4}\b/);
+  if (platform === "ifood" && zero800Match) {
+    return zero800Match[0].replace(/\s+/g, " ").trim();
+  }
+
+  const headerEnd = text.search(/^(?:endere[cçg][oa](?:\s+para\s+entrega)?|itens?\s+do\s+pedido|observa[cç][oõ]es)/im);
+  const headerText = headerEnd > 0 ? text.slice(0, headerEnd) : text;
+
+  const labeledPhone = headerText.match(
+    /(?:te[l1]efone(?:\s+do\s+cliente)?|fone|tel\.?|whatsapp)\s*[:\-]?\s*((?:\+?55\s*)?\(?\d{2}\)?[\s.-]*9?\d{4}[\s.-]*\d{4})/i,
+  );
+  if (labeledPhone?.[1]) {
+    return labeledPhone[1].replace(/\s+/g, " ").trim();
+  }
+
+  const headerPhone = headerText.match(/\(?\d{2}\)?[\s.-]*9?\d{4}[-.\s]+\d{4}/);
+  if (headerPhone?.[0]) {
+    return headerPhone[0].replace(/\s+/g, " ").trim();
+  }
+
+  if (zero800Match) {
+    return zero800Match[0].replace(/\s+/g, " ").trim();
+  }
+
+  return "";
+}
+
+function extractOrderLocator(text: string, platform: OrderPlatform): string {
+  const locatorMatch = text.match(
+    /loca[l1i]+zador(?:\s+do\s+ped[i1]do)?\s*[:#\-]?\s*([A-Z0-9]{4,12})/i,
+  );
+  if (locatorMatch?.[1]) {
+    return locatorMatch[1].trim();
+  }
+
+  if (platform === "ifood") {
+    const after0800 = text.match(
+      /0800[\s.-]*\d{3}[\s.-]*\d{4}[^\n\r]*?\b[I1]D\s*[:#\-]?\s*(\d[\d\s\r\n]{2,11}\d)(?!\d)/i,
+    );
+    if (after0800?.[1]) {
+      const compact = after0800[1].replace(/\s+/g, "");
+      if (compact.length >= 4 && compact.length <= 12) return compact;
+    }
+  }
+
+  const shortIdMatch = text.match(/\b[I1]D\s*[:#\-]?\s*(\d[\d\s\r\n]{2,11}\d)(?!\d)/i);
+  if (shortIdMatch?.[1]) {
+    const compact = shortIdMatch[1].replace(/\s+/g, "");
+    if (compact.length >= 4 && compact.length <= 12) return compact;
+  }
+
+  return "";
+}
+
 export function parseOrderReceipt(text: string): ParsedOrder {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const phoneMatch = text.match(/(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?9?\d{4}[-.\s]?\d{4}/);
+  const platform: OrderPlatform = /\b99\s*food\b|\b99f00d\b|\bpedido\s+99\b/i.test(text)
+    ? "99food"
+    : /\bifood\b|\bi[fF]00d\b/i.test(text)
+      ? "ifood"
+      : "own";
+  const phone = extractOrderPhone(text, platform);
   const customerMatch = text.match(/(?:cliente|nome)\s*[:\-]\s*([^\n\r]+)/i);
   const referenceMatch = text.match(/(?:refer[eê]ncia|ref\.?)\s*[:\-]\s*([^\n\r]+)/i);
   const addressIndex = lines.findIndex((line) => /endere[cçg][oa](?:\s+para\s+entrega)?\s*[:\-]?/i.test(line));
@@ -295,16 +355,7 @@ export function parseOrderReceipt(text: string): ParsedOrder {
     ? parseBrazilianMoney(totalLineMatch[1])
     : (amounts.length ? amounts[amounts.length - 1] : null);
 
-  const platform: OrderPlatform = /\b99\s*food\b|\b99f00d\b|\bpedido\s+99\b/i.test(text)
-    ? "99food"
-    : /\bifood\b|\bi[fF]00d\b/i.test(text)
-      ? "ifood"
-      : "own";
-
-  const locatorMatch = text.match(/localizador(?:\s+do\s+pedido)?\s*[:#\-]?\s*([A-Z0-9]{4,12})/i);
-  const shortIdMatch = text.match(/\bID\s*[:#\-]?\s*(\d[\d\s\r\n]{4,10}\d)(?!\d)/i);
-  const orderLocator = locatorMatch?.[1]?.trim()
-    ?? (shortIdMatch ? shortIdMatch[1].replace(/\s+/g, "") : "");
+  const orderLocator = extractOrderLocator(text, platform);
 
   const paymentSectionIndex = lines.findIndex((line) => /formas?\s+de\s+pagamento/i.test(line));
   const paymentText = paymentSectionIndex >= 0 ? lines.slice(paymentSectionIndex).join("\n") : text;
@@ -343,7 +394,7 @@ export function parseOrderReceipt(text: string): ParsedOrder {
 
   return {
     customerName: customerMatch?.[1]?.trim() ?? "",
-    phone: phoneMatch?.[0]?.trim() ?? "",
+    phone,
     address,
     reference: referenceMatch?.[1]?.trim() ?? "",
     totalCents,

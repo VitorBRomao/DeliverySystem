@@ -6,6 +6,7 @@ import {
   Phone, Plus, ReceiptText, ScanLine, Trash2, Upload,
 } from "lucide-react";
 import { AuthGate } from "./AuthGate";
+import { CameraCaptureModal, isDesktopDevice } from "./CameraCaptureModal";
 import { RichText } from "./RichText";
 import { PaymentNoteForm } from "./PaymentNoteForm";
 import { DEFAULT_SHIFT_HOURLY_CENTS, deliveryFeeCents, deliveryPricingFromRates, formatMoney, parseMoneyCents, parseOrderReceipt, payableBalanceCents, platformConfirmationUrl, shiftHours, shiftWageCents } from "../lib/domain";
@@ -231,6 +232,7 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
@@ -317,15 +319,12 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
     window.open(url, "_blank", "noopener,noreferrer");
   }
 
-  async function scanFile(event: ChangeEvent<HTMLInputElement>) {
-    const selected = event.target.files?.[0];
-    if (!selected) return;
+  async function processFile(selected: File): Promise<boolean> {
     setError("");
     setMessage("");
     if (!selected.type.startsWith("image/")) {
-      setError("Selecione uma imagem de pedido.");
-      event.target.value = "";
-      return;
+      setError("Selecione uma imagem de pedido válida (JPG, PNG ou WebP).");
+      return false;
     }
     setFile(selected);
     setPreview(URL.createObjectURL(selected));
@@ -342,6 +341,14 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
       setScanning(false);
       setScanProgress(null);
     }
+    return true;
+  }
+
+  async function scanFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0];
+    if (!selected) return;
+    const ok = await processFile(selected);
+    if (!ok) event.target.value = "";
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -446,15 +453,22 @@ function DeliveryForm({ profile, onSaved }: { profile: DriverProfile; onSaved: (
           <div className="upload-actions">
             <label className="upload-choice-button">
               <Upload size={15} /> Escolher do dispositivo
-              <input type="file" accept="image/*" onChange={scanFile} disabled={scanning || saving} />
+              <input type="file" onChange={scanFile} disabled={scanning || saving} />
             </label>
-            <label className="upload-choice-button">
-              <Camera size={15} /> Tirar foto
-              <input type="file" accept="image/*" capture="environment" onChange={scanFile} disabled={scanning || saving} />
-            </label>
+            {isDesktopDevice() ? (
+              <button type="button" className="upload-choice-button" onClick={() => setCameraOpen(true)} disabled={scanning || saving}>
+                <Camera size={15} /> Tirar foto
+              </button>
+            ) : (
+              <label className="upload-choice-button">
+                <Camera size={15} /> Tirar foto
+                <input type="file" accept="image/*" capture="environment" onChange={scanFile} disabled={scanning || saving} />
+              </label>
+            )}
           </div>
         )}
       </div>
+      <CameraCaptureModal open={cameraOpen} onClose={() => setCameraOpen(false)} onCapture={(captured) => void processFile(captured)} />
       {preview && <div className="order-preview"><img src={preview} alt="Prévia da nota do pedido" /><span>Revise os campos abaixo; o OCR pode cometer erros.</span></div>}
       {scanning && <div className="progress-track"><span style={{ width: `${Math.round((scanProgress ?? 0) * 100)}%` }} /></div>}
       {message && <div className="notice success-notice"><Check size={17} /> {message}</div>}
@@ -694,9 +708,16 @@ function DriverHistory({ profile, deliveries, entries, shifts, onSaved }: { prof
         return all;
       }, {});
       const rawPhoneDigits = delivery.phone.replace(/\D/g, "");
-      const phoneDigits = rawPhoneDigits ? rawPhoneDigits.length <= 11 ? `55${rawPhoneDigits}` : rawPhoneDigits : "";
+      const phoneDigits = rawPhoneDigits
+        ? rawPhoneDigits.startsWith("0800")
+          ? rawPhoneDigits
+          : rawPhoneDigits.length <= 11
+            ? `55${rawPhoneDigits}`
+            : rawPhoneDigits
+        : "";
+      const is0800 = rawPhoneDigits.startsWith("0800");
       return <article className="delivery-card" key={delivery.id}><div className="delivery-card-top"><span className="eyebrow">PEDIDO · {dateTimeLabel(delivery.order_date)}</span><span className={`status-pill status-${delivery.customer_payment_status}`}>{statusLabels[delivery.customer_payment_status]}{delivery.customer_payment_method ? ` · ${delivery.customer_payment_method}` : ""}</span></div><h3><RichText text={delivery.customer_name || "Cliente"} /></h3><p className="address-line"><MapPin size={15} /> <RichText text={`${delivery.address}${delivery.reference ? ` · ${delivery.reference}` : ""}`} /></p>
-        <div className="delivery-actions"><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer">Abrir no Maps <ArrowUpRight size={14} /></a>{phoneDigits && <><a href={`tel:${phoneDigits}`}><Phone size={14} /> Ligar</a><a href={`https://wa.me/${phoneDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a></>}{(delivery.platform === "ifood" || delivery.platform === "99food") && <button type="button" className="confirm-delivery-button" onClick={() => handleConfirmPlatform(delivery)}><ExternalLink size={14} /> Confirmar entrega ({delivery.platform === "ifood" ? "iFood" : "99Food"})</button>}</div>
+        <div className="delivery-actions"><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(delivery.address)}`} target="_blank" rel="noreferrer">Abrir no Maps <ArrowUpRight size={14} /></a>{phoneDigits && <><a href={`tel:${phoneDigits}`}><Phone size={14} /> Ligar</a>{!is0800 && <a href={`https://wa.me/${phoneDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a>}</>}{(delivery.platform === "ifood" || delivery.platform === "99food") && <button type="button" className="confirm-delivery-button" onClick={() => handleConfirmPlatform(delivery)}><ExternalLink size={14} /> Confirmar entrega ({delivery.platform === "ifood" ? "iFood" : "99Food"})</button>}</div>
         {Object.entries(groups).map(([name, list]) => <div className="item-summary" key={name}><strong>{name}</strong><span><RichText text={list.map((item) => `${item.quantity}× ${item.name}`).join(" · ")} /></span></div>)}
         <div className="delivery-card-bottom"><span>{zoneLabels[delivery.zone]}{delivery.elevated ? ` · Elevação ${formatMoney(delivery.elevation_surcharge_cents)}` : ""}</span><strong>Frete {formatMoney(delivery.base_fee_cents + delivery.elevation_surcharge_cents)}</strong>{delivery.order_total_cents !== null && <span>Pedido {formatMoney(delivery.order_total_cents)}</span>}</div>
       </article>;

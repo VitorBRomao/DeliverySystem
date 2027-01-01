@@ -234,6 +234,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .delivery-actions a:hover, .delivery-actions button:hover, .inline-link:hover { text-decoration: underline; }
 .confirm-delivery-button { padding: 5px 10px !important; border-radius: 7px; background: #eef6ee !important; border: 1px solid #bfd0c1 !important; color: #2f5b3f !important; }
 .confirm-delivery-button:hover { background: #e1f0e1 !important; text-decoration: none !important; }
+.camera-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(18, 30, 22, 0.65); }
+.camera-modal { width: 100%; max-width: 480px; display: grid; gap: 14px; padding: 18px; border-radius: 14px; background: #fff; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); }
+.camera-modal-header { display: flex; align-items: center; justify-content: space-between; color: var(--ink); font-size: 15px; }
+.camera-preview-box { overflow: hidden; border-radius: 10px; background: #111; }
+.camera-preview-box video { display: block; width: 100%; max-height: 360px; object-fit: cover; }
+.camera-modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .item-summary { display: grid; grid-template-columns: 80px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid #f0f2ee; color: #708075; font-size: 9px; }
 .item-summary strong { color: #526a58; }
 .delivery-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 7px; padding-top: 10px; border-top: 1px solid #edf0eb; color: #74847a; font-size: 9px; }
